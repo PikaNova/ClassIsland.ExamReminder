@@ -63,7 +63,7 @@ public sealed class ExamSyncService : BackgroundService
     public ExamSession? NextSession { get; private set; }
     public IReadOnlyList<ExamBoardExam> Exams => _snapshot?.Exams ?? [];
     public string ModeDescription => _modeDescription;
-    public DateTimeOffset? NextSyncAt => (_store.Settings.EnableAutoSync || !_store.Settings.IsPaired) && Interlocked.Read(ref _nextSyncMs) is > 0 and < long.MaxValue ? DateTimeOffset.FromUnixTimeMilliseconds(Interlocked.Read(ref _nextSyncMs)) : null;
+    public DateTimeOffset? NextSyncAt => (_store.Settings.ServiceMode == "school" || _store.Settings.EnableAutoSync || !_store.Settings.IsPaired) && Interlocked.Read(ref _nextSyncMs) is > 0 and < long.MaxValue ? DateTimeOffset.FromUnixTimeMilliseconds(Interlocked.Read(ref _nextSyncMs)) : null;
     public DateTimeOffset Now => _clock is {} clock
         ? clock.ServerTime.Add(Stopwatch.GetElapsedTime(clock.Timestamp))
         : DateTimeOffset.UtcNow.AddMilliseconds(_store.Settings.ServerOffsetMilliseconds);
@@ -99,7 +99,7 @@ public sealed class ExamSyncService : BackgroundService
         {
             do
             {
-                if ((_store.Settings.EnableAutoSync || !_store.Settings.IsPaired || Interlocked.Read(ref _nextSyncMs) == 0) &&
+                if ((_store.Settings.ServiceMode == "school" || _store.Settings.EnableAutoSync || !_store.Settings.IsPaired || Interlocked.Read(ref _nextSyncMs) == 0) &&
                     (_networkTask is null || _networkTask.IsCompleted) && DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() >= Interlocked.Read(ref _nextSyncMs))
                     _networkTask = SynchronizeSafelyAsync(stoppingToken);
                 try { EvaluateSchedule(); }
@@ -160,12 +160,8 @@ public sealed class ExamSyncService : BackgroundService
         var generation = Interlocked.Read(ref _generation);
         var requestVersion = Interlocked.Read(ref _syncRequestVersion);
         // An independent copy prevents pairing edits from changing an in-flight request.
-        var current = _store.Settings;
-        var settings = new PluginSettings { ServiceMode = current.ServiceMode, BaseUrl = current.BaseUrl, PluginInstanceId = current.PluginInstanceId,
-            ClientSecret = current.ClientSecret, IdentitySchemaVersion = current.IdentitySchemaVersion, MachineFingerprintHash = current.MachineFingerprintHash,
-            IsPaired = current.IsPaired, PendingPairToken = current.PendingPairToken, PairExpiresAt = current.PairExpiresAt,
-            BoundDeviceId = current.BoundDeviceId, OnlineTimeZoneId = current.OnlineTimeZoneId, ManagedSettingsRevision = current.ManagedSettingsRevision,
-            ManagedLockedSettings = [.. current.ManagedLockedSettings] };
+        var settings = _store.Snapshot();
+        var immediate = Interlocked.Read(ref _nextSyncMs) == 0;
         Interlocked.Exchange(ref _nextSyncMs, long.MaxValue);
         LastAttemptAt = DateTimeOffset.Now;
         try
@@ -275,6 +271,12 @@ public sealed class ExamSyncService : BackgroundService
             }
             var data = result.Value;
             await ApplyManagementAsync(data, settings, token);
+            if (generation != Interlocked.Read(ref _generation)) return;
+            if (!_store.Settings.EnableAutoSync && _store.Settings.ServiceMode == "school" && _snapshot is not null && !immediate)
+            {
+                Schedule(Math.Max(60, _store.Settings.SyncSeconds));
+                return;
+            }
             if (data.ApiVersion > 2) { Failure("考试看板 API 版本过新，请更新插件", TimeSpan.FromMinutes(10)); return; }
             if (data.ServerTime.Year < 2020 || data.ServerTime.Year > 2200 || (data.Changed && (data.Exams is null || data.Exams.Any(x =>
                 string.IsNullOrWhiteSpace(x.Id) || string.IsNullOrWhiteSpace(x.Name) || x.StartAt.Year < 2020 || x.EndAt <= x.StartAt))))
@@ -373,50 +375,67 @@ public sealed class ExamSyncService : BackgroundService
     {
         var management = snapshot.Management;
         if (management is null) return;
-
-        if (management.SettingsRevision > settings.ManagedSettingsRevision)
+        if (management.Command is { Action: "plugin.repair-identity" } repair)
         {
-            _store.Update(value =>
+            // Persist the replacement first; acknowledge using the old credentials only afterward.
+            if (!_identityService.RotateAfterServerConflict() || _store.Settings.PluginInstanceId == settings.PluginInstanceId)
             {
-                ApplyBoolean(value, management.Settings, "autoOpenBoard", static (target, setting) => target.AutoOpenBoard = setting);
-                ApplyBoolean(value, management.Settings, "enableExamGuard", static (target, setting) => target.EnableExamGuard = setting);
-                ApplyBoolean(value, management.Settings, "enableFifteenMinuteReminder", static (target, setting) => target.EnableFifteenMinuteReminder = setting);
-                ApplyBoolean(value, management.Settings, "enableFiveMinuteReminder", static (target, setting) => target.EnableFiveMinuteReminder = setting);
-                ApplyBoolean(value, management.Settings, "enableBeforeStartReminder", static (target, setting) => target.EnableBeforeStartReminder = setting);
-                ApplyBoolean(value, management.Settings, "enableStartReminder", static (target, setting) => target.EnableStartReminder = setting);
-                if (management.Settings.TryGetValue("browserLeadMinutes", out var lead) && lead.TryGetInt32(out var minutes))
-                    value.BrowserLeadMinutes = Math.Clamp(minutes, 1, 240);
-                value.ManagedSettingsRevision = management.SettingsRevision;
-                value.ManagedLockedSettings = management.LockedSettings.Distinct(StringComparer.Ordinal).ToList();
-            });
+                await _client.ReportManagementEventAsync(settings, repair.Id, "failed", _store.SaveError ?? "无法保存新的本机身份", cancellationToken);
+                return;
+            }
+            try { await _client.ReportManagementEventAsync(settings, repair.Id, "succeeded", null, cancellationToken); }
+            finally { ResetConnection(); }
+            return;
         }
-        else if (!settings.ManagedLockedSettings.SequenceEqual(management.LockedSettings, StringComparer.Ordinal))
+
+        try { _store.ApplyManaged(management.SettingsRevision, management.Settings, management.LockedSettings); }
+        catch (Exception ex)
         {
-            _store.Update(value => value.ManagedLockedSettings = management.LockedSettings.Distinct(StringComparer.Ordinal).ToList());
+            RuntimeError = $"远程配置未应用：{ex.Message}";
+            if (management.Command?.Action == "plugin.apply-settings")
+                await _client.ReportManagementEventAsync(_store.Snapshot(), management.Command.Id, "failed", RuntimeError, cancellationToken);
+            return;
         }
 
         var command = management.Command;
         if (command is null) return;
+        if (command.Action == "plugin.apply-settings")
+        {
+            var receipt = await _client.ReportManagementEventAsync(_store.Snapshot(), command.Id, "succeeded", null, cancellationToken);
+            if (!receipt.IsSuccess) RuntimeError = $"配置已保存，回执待重试：{receipt.Error}";
+            return;
+        }
         if (string.Equals(command.Action, "plugin.install-update", StringComparison.Ordinal))
         {
-            var targetVersion = management.DesiredVersion;
-            var message = string.IsNullOrWhiteSpace(targetVersion)
-                ? "学校已下发插件更新任务，请在 ClassIsland 插件管理页完成安装"
-                : $"学校已下发插件更新任务：{targetVersion}。请在 ClassIsland 插件管理页完成安装";
-            _store.Update(value => value.LastStatus = message);
-            try { await _client.ReportManagementEventAsync(settings, command.Id, "manual_required", message, cancellationToken); }
-            catch { }
+            var targetVersion = command.Payload.TryGetValue("targetVersion", out var target) ? target.GetString() ?? management.DesiredVersion : management.DesiredVersion;
+            try
+            {
+                var message = $"学校已下发插件更新任务：{targetVersion}。请在 ClassIsland 插件管理页完成安装";
+                if (command.Payload.ContainsKey("releaseId"))
+                {
+                    await _client.ReportManagementEventAsync(settings, command.Id, "running", null, cancellationToken);
+                    var bytes = await _client.DownloadUpdatePackageAsync(settings, command, cancellationToken);
+                    var current = _store.Snapshot();
+                    if (current.BaseUrl != settings.BaseUrl || current.PluginInstanceId != settings.PluginInstanceId) return;
+                    var path = _store.StageUpdatePackage(bytes);
+                    _store.Update(value => value.PendingUpdateVersion = targetVersion);
+                    message = $"学校更新包 {targetVersion} 已下载并校验：{path}。请在 ClassIsland 中导入此包并确认安装。";
+                }
+                _store.Update(value => value.LastStatus = message);
+                var receipt = await _client.ReportManagementEventAsync(settings, command.Id, "manual_required", message, cancellationToken);
+                if (!receipt.IsSuccess) RuntimeError = $"更新任务回执待重试：{receipt.Error}";
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+            catch (Exception ex)
+            {
+                RuntimeError = $"插件更新包未就绪：{ex.Message}";
+                await _client.ReportManagementEventAsync(settings, command.Id, "failed", RuntimeError, cancellationToken);
+            }
             return;
         }
 
         try { await _client.ReportManagementEventAsync(settings, command.Id, "failed", $"不支持的插件管理命令：{command.Action}", cancellationToken); }
         catch { }
-    }
-
-    private static void ApplyBoolean(PluginSettings settings, IReadOnlyDictionary<string, System.Text.Json.JsonElement> values, string key, Action<PluginSettings, bool> apply)
-    {
-        if (values.TryGetValue(key, out var value) && value.ValueKind is System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False)
-            apply(settings, value.GetBoolean());
     }
 
     private void Failure(string error, TimeSpan? retryAfter = null)

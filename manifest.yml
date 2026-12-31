@@ -4,6 +4,6 @@ name: 考试提醒
 description: 同步学校看板或 Novora 在线考试，提供考试提醒、安排变更和自动考试模式。
 entranceAssembly: "ClassIsland.ExamReminder.dll"
 url: https://github.com/PikaNova/ClassIsland.ExamReminder
-version: 0.3.2.1
+version: 0.3.3.0
 apiVersion: 2.0.0.0
 author: PikaNova

@@ -216,7 +216,7 @@ public sealed class ExamReminderSettingsPage : SettingsPageBase
         {
             Spacing = 12, Children =
             {
-                Switch("考试语音", "使用 ClassIsland 当前语音引擎；仍遵守宿主的语音开关。", s => s.EnableSpeech, (s,v) => s.EnableSpeech = v),
+                Switch("enableSpeech", "考试语音", "使用 ClassIsland 当前语音引擎；仍遵守宿主的语音开关。", s => s.EnableSpeech, (s,v) => s.EnableSpeech = v),
                 Buttons(_speechChip, _speechStatus),
                 Buttons(SecondaryButton("测试语音引擎", TestSpeechEngine)),
                 Text("测试会直接调用 ClassIsland 当前语音引擎，不依赖考试数据。", 12)
@@ -226,53 +226,53 @@ public sealed class ExamReminderSettingsPage : SettingsPageBase
         {
             Spacing = 12, Children =
             {
-                TextSetting("考前提醒节点", "填写提前分钟数，用逗号分隔；留空关闭考前提醒。最多 20 个，范围 1–1440。上一场未结束时不会打断播报下一场的考前提醒。",
+                TextSetting("reminderMinutes", "考前提醒节点", "填写提前分钟数，用逗号分隔；留空关闭考前提醒。最多 20 个，范围 1–1440。上一场未结束时不会打断播报下一场的考前提醒。",
                     s => JoinMinutes(s.ReminderMinutes), (s,v) => s.ReminderMinutes = ParseMinutes(v)),
-                TextSetting("考前文案", "可用占位符：{考试}、{分钟}、{班级}、{时间}、{结束时间}。", s => s.ReminderTemplate, (s,v) => s.ReminderTemplate = v),
-                TextSetting("开考文案", "显示文字与语音使用同一文案。", s => s.StartTemplate, (s,v) => s.StartTemplate = v)
+                TextSetting("reminderTemplate", "考前文案", "可用占位符：{考试}、{分钟}、{班级}、{时间}、{结束时间}。", s => s.ReminderTemplate, (s,v) => s.ReminderTemplate = v),
+                TextSetting("startTemplate", "开考文案", "显示文字与语音使用同一文案。", s => s.StartTemplate, (s,v) => s.StartTemplate = v)
             }
         }));
         options.Children.Add(Card("结束提醒", new StackPanel
         {
             Spacing = 12, Children =
             {
-                TextSetting("结束前提醒节点", "填写结束前分钟数，用逗号分隔；留空关闭结束前提醒。最多 20 个，范围 1–1440。",
+                TextSetting("endReminderMinutes", "结束前提醒节点", "填写结束前分钟数，用逗号分隔；留空关闭结束前提醒。最多 20 个，范围 1–1440。",
                     s => JoinMinutes(s.EndReminderMinutes), (s,v) => s.EndReminderMinutes = ParseMinutes(v)),
-                TextSetting("结束前文案", "可用占位符：{考试}、{分钟}、{班级}、{时间}、{结束时间}。", s => s.EndTemplate, (s,v) => s.EndTemplate = v),
-                TextSetting("结束文案", "考试结束时显示的文字；可用 {考试}、{班级}、{时间}、{结束时间}。", s => s.ExamEndTemplate, (s,v) => s.ExamEndTemplate = v)
+                TextSetting("endTemplate", "结束前文案", "可用占位符：{考试}、{分钟}、{班级}、{时间}、{结束时间}。", s => s.EndTemplate, (s,v) => s.EndTemplate = v),
+                TextSetting("examEndTemplate", "结束文案", "考试结束时显示的文字；可用 {考试}、{班级}、{时间}、{结束时间}。", s => s.ExamEndTemplate, (s,v) => s.ExamEndTemplate = v)
             }
         }));
         options.Children.Add(Card("安排变更与次日预告", new StackPanel
         {
             Spacing = 12, Children =
             {
-                TextSetting("变更文案", "可用占位符：{变更}、{数量}、{班级}。超过 3 处变更时自动汇总。", s => s.ExamChangeTemplate, (s,v) => s.ExamChangeTemplate = v),
-                TextSetting("次日预告时间", "学校当地时间，24 小时制，例如 17:30。", s => s.DayBeforeReminderTime, (s,v) =>
+                TextSetting("examChangeTemplate", "变更文案", "可用占位符：{变更}、{数量}、{班级}。超过 3 处变更时自动汇总。", s => s.ExamChangeTemplate, (s,v) => s.ExamChangeTemplate = v),
+                TextSetting("dayBeforeReminderTime", "次日预告时间", "学校当地时间，24 小时制，例如 17:30。", s => s.DayBeforeReminderTime, (s,v) =>
                 {
                     if (!TimeSpan.TryParse(v.Trim(), out var time) || time < TimeSpan.Zero || time >= TimeSpan.FromHours(24))
                         throw new ArgumentException("请输入 00:00–23:59 的时间");
                     s.DayBeforeReminderTime = time.ToString(@"hh\:mm");
                 }),
-                TextSetting("次日预告文案", "可用占位符：{数量}、{首场}、{首场时间}、{末场}、{末场时间}、{班级}。", s => s.DayBeforeTemplate, (s,v) => s.DayBeforeTemplate = v)
+                TextSetting("dayBeforeTemplate", "次日预告文案", "可用占位符：{数量}、{首场}、{首场时间}、{末场}、{末场时间}、{班级}。", s => s.DayBeforeTemplate, (s,v) => s.DayBeforeTemplate = v)
             }
         }));
         options.Children.Add(Card("提醒显示", new StackPanel
         {
             Spacing = 12, Children =
             {
-                Number("提醒显示时长", "秒，3–120。", s => s.ReminderDurationSeconds, (s,v) => s.ReminderDurationSeconds = v, 3, 120),
-                Number("允许延迟触发", "秒；超过此时间的提醒不补播，避免启动后集中响起。", s => s.ReminderGraceSeconds, (s,v) => s.ReminderGraceSeconds = v, 0, 600)
+                Number("reminderDurationSeconds", "提醒显示时长", "秒，3–120。", s => s.ReminderDurationSeconds, (s,v) => s.ReminderDurationSeconds = v, 3, 120),
+                Number("reminderGraceSeconds", "允许延迟触发", "秒；超过此时间的提醒不补播，避免启动后集中响起。", s => s.ReminderGraceSeconds, (s,v) => s.ReminderGraceSeconds = v, 0, 600)
             }
         }));
         options.Children.Add(Card("自动考试模式", new StackPanel
         {
             Spacing = 12, Children =
             {
-                Switch("启用自动考试模式", "同一上午或下午连续生效，场间也屏蔽选中的提醒。", s => s.EnableExamMode, (s,v) => s.EnableExamMode = v),
-                Number("提前进入", "分钟，首场考试前开始。", s => s.ExamModeLeadMinutes, (s,v) => s.ExamModeLeadMinutes = v, 0, 240, s => s.EnableExamMode),
-                Number("延后退出", "分钟，最后一场结束后继续保持。", s => s.ExamModeTailMinutes, (s,v) => s.ExamModeTailMinutes = v, 0, 240, s => s.EnableExamMode),
-                Number("上午／下午分界", "学校当地时间的小时；默认 13:00，跨中午考试全程覆盖。", s => s.SessionBoundaryHour, (s,v) => s.SessionBoundaryHour = v, 1, 23, s => s.EnableExamMode),
-                TextSetting("考试时区", "在线版使用已发布考试提供的时区；学校版可在此设置，默认 Asia/Shanghai。", s => s.SchoolTimeZone, (s,v) =>
+                Switch("enableExamMode", "启用自动考试模式", "同一上午或下午连续生效，场间也屏蔽选中的提醒。", s => s.EnableExamMode, (s,v) => s.EnableExamMode = v),
+                Number("examModeLeadMinutes", "提前进入", "分钟，首场考试前开始。", s => s.ExamModeLeadMinutes, (s,v) => s.ExamModeLeadMinutes = v, 0, 240, s => s.EnableExamMode),
+                Number("examModeTailMinutes", "延后退出", "分钟，最后一场结束后继续保持。", s => s.ExamModeTailMinutes, (s,v) => s.ExamModeTailMinutes = v, 0, 240, s => s.EnableExamMode),
+                Number("sessionBoundaryHour", "上午／下午分界", "学校当地时间的小时；默认 13:00，跨中午考试全程覆盖。", s => s.SessionBoundaryHour, (s,v) => s.SessionBoundaryHour = v, 1, 23, s => s.EnableExamMode),
+                TextSetting("schoolTimeZone", "考试时区", "在线版使用已发布考试提供的时区；学校版可在此设置，默认 Asia/Shanghai。", s => s.SchoolTimeZone, (s,v) =>
                 {
                     TimeZoneInfo.FindSystemTimeZoneById(v.Trim()); s.SchoolTimeZone = v.Trim();
                 })
@@ -296,12 +296,12 @@ public sealed class ExamReminderSettingsPage : SettingsPageBase
         {
             Spacing = 12, Children =
             {
-                Switch("自动打开考试看板", "由本地考试时间触发；看板在线时不会重复打开。", s => s.AutoOpenBoard, (s,v) => s.AutoOpenBoard = v),
-                Number("提前打开", "分钟，1–240；建议至少 20 分钟。", s => s.BrowserLeadMinutes, (s,v) => s.BrowserLeadMinutes = v, 1, 240, s => s.AutoOpenBoard),
-                Switch("考试期间守护看板", "网络未知不会直接当作离线；检查频率跟随同步设置。", s => s.EnableExamGuard, (s,v) => s.EnableExamGuard = v, s => s.AutoOpenBoard),
-                Number("连续离线确认次数", "成功检查确认离线达到此次数后重开。", s => s.OfflineChecksBeforeReopen, (s,v) => s.OfflineChecksBeforeReopen = v, 1, 10, s => s.AutoOpenBoard && s.EnableExamGuard),
-                Number("重开最短间隔", "秒，连续失败会逐步延长间隔。", s => s.BrowserCooldownSeconds, (s,v) => s.BrowserCooldownSeconds = v, 30, 3600, s => s.AutoOpenBoard),
-                Number("重开退避上限", "分钟；不低于上面的最短间隔。", s => s.MaxBrowserCooldownMinutes, (s,v) => s.MaxBrowserCooldownMinutes = v, 1, 120, s => s.AutoOpenBoard)
+                Switch("autoOpenBoard", "自动打开考试看板", "由本地考试时间触发；看板在线时不会重复打开。", s => s.AutoOpenBoard, (s,v) => s.AutoOpenBoard = v),
+                Number("browserLeadMinutes", "提前打开", "分钟，1–240；建议至少 20 分钟。", s => s.BrowserLeadMinutes, (s,v) => s.BrowserLeadMinutes = v, 1, 240, s => s.AutoOpenBoard),
+                Switch("enableExamGuard", "考试期间守护看板", "网络未知不会直接当作离线；检查频率跟随同步设置。", s => s.EnableExamGuard, (s,v) => s.EnableExamGuard = v, s => s.AutoOpenBoard),
+                Number("offlineChecksBeforeReopen", "连续离线确认次数", "成功检查确认离线达到此次数后重开。", s => s.OfflineChecksBeforeReopen, (s,v) => s.OfflineChecksBeforeReopen = v, 1, 10, s => s.AutoOpenBoard && s.EnableExamGuard),
+                Number("browserCooldownSeconds", "重开最短间隔", "秒，连续失败会逐步延长间隔。", s => s.BrowserCooldownSeconds, (s,v) => s.BrowserCooldownSeconds = v, 30, 3600, s => s.AutoOpenBoard),
+                Number("maxBrowserCooldownMinutes", "重开退避上限", "分钟；不低于上面的最短间隔。", s => s.MaxBrowserCooldownMinutes, (s,v) => s.MaxBrowserCooldownMinutes = v, 1, 120, s => s.AutoOpenBoard)
             }
         });
         options.Children.Add(_schoolBoardAutomationCard);
@@ -314,28 +314,28 @@ public sealed class ExamReminderSettingsPage : SettingsPageBase
                     Spacing = 12, Children =
                     {
                         Text("默认每分钟检查版本，只有数据变化才拉取完整考试。缩短间隔会增加服务器压力。", 13),
-                        Switch("自动同步", "关闭后仅启动、配对或手动操作时同步，临时考试变更不会自动获取。", s => s.EnableAutoSync, (s,v) => { s.EnableAutoSync = v; _sync.Reschedule(); }),
-                        Number("检查间隔", "秒，30–3600；默认 60 秒。保存后立即按新间隔重新计时。", s => s.SyncSeconds, (s,v) => { s.SyncSeconds = v; _sync.Reschedule(); }, 30, 3600),
-                        Number("完整校验周期", "分钟；实际不会快于检查间隔。", s => s.FullSyncMinutes, (s,v) => s.FullSyncMinutes = v, 1, 1440),
-                        Number("请求超时", "秒；网络等待不会阻塞考试提醒。", s => s.RequestTimeoutSeconds, (s,v) => s.RequestTimeoutSeconds = v, 3, 60),
-                        Number("失败退避上限", "分钟；服务器 Retry-After 可要求等待更久。", s => s.MaxRetryMinutes, (s,v) => s.MaxRetryMinutes = v, 1, 120),
-                        Switch("错开设备请求", "在检查间隔后增加少量随机延迟，减少集中访问。", s => s.StaggerRequests, (s,v) => s.StaggerRequests = v)
+                        Switch("enableAutoSync", "自动同步", "关闭后不自动更新考试数据；学校管理配置仍会定期检查，支持远程重新开启。", s => s.EnableAutoSync, (s,v) => { s.EnableAutoSync = v; }),
+                        Number("syncSeconds", "检查间隔", "秒，30–3600；默认 60 秒。保存后立即按新间隔重新计时。", s => s.SyncSeconds, (s,v) => { s.SyncSeconds = v; }, 30, 3600),
+                        Number("fullSyncMinutes", "完整校验周期", "分钟；实际不会快于检查间隔。", s => s.FullSyncMinutes, (s,v) => s.FullSyncMinutes = v, 1, 1440),
+                        Number("requestTimeoutSeconds", "请求超时", "秒；网络等待不会阻塞考试提醒。", s => s.RequestTimeoutSeconds, (s,v) => s.RequestTimeoutSeconds = v, 3, 60),
+                        Number("maxRetryMinutes", "失败退避上限", "分钟；服务器 Retry-After 可要求等待更久。", s => s.MaxRetryMinutes, (s,v) => s.MaxRetryMinutes = v, 1, 120),
+                        Switch("staggerRequests", "错开设备请求", "在检查间隔后增加少量随机延迟，减少集中访问。", s => s.StaggerRequests, (s,v) => s.StaggerRequests = v)
                     }
                 }),
                 Card("离线缓存", new StackPanel
                 {
                     Spacing = 12, Children =
                     {
-                        Switch("断网继续使用考试缓存", "使用已成功校验的考试安排，考试模式仍会按时结束。", s => s.UseOfflineCache, (s,v) => s.UseOfflineCache = v),
-                        Number("缓存有效期", "小时，超过有效期后停止根据旧数据自动操作。", s => s.CacheMaxHours, (s,v) => s.CacheMaxHours = v, 1, 168, s => s.UseOfflineCache)
+                        Switch("useOfflineCache", "断网继续使用考试缓存", "使用已成功校验的考试安排，考试模式仍会按时结束。", s => s.UseOfflineCache, (s,v) => s.UseOfflineCache = v),
+                        Number("cacheMaxHours", "缓存有效期", "小时，超过有效期后停止根据旧数据自动操作。", s => s.CacheMaxHours, (s,v) => s.CacheMaxHours = v, 1, 168, s => s.UseOfflineCache)
                     }
                 }),
                 Card("公告获取", new StackPanel
                 {
                     Spacing = 12, Children =
                     {
-                        Switch("自动检查作者公告", "仅在设置页展示，不弹窗、不播报。", s => s.EnableAnnouncements, (s,v) => { s.EnableAnnouncements = v; _announcements.Refresh(); }),
-                        Number("公告检查周期", "分钟，5–1440；失败会降低检查频率。", s => s.AnnouncementRefreshMinutes, (s,v) => { s.AnnouncementRefreshMinutes = v; _announcements.Refresh(); }, 5, 1440),
+                        Switch("enableAnnouncements", "自动检查作者公告", "仅在设置页展示，不弹窗、不播报。", s => s.EnableAnnouncements, (s,v) => { s.EnableAnnouncements = v; _announcements.Refresh(); }),
+                        Number("announcementRefreshMinutes", "公告检查周期", "分钟，5–1440；失败会降低检查频率。", s => s.AnnouncementRefreshMinutes, (s,v) => { s.AnnouncementRefreshMinutes = v; _announcements.Refresh(); }, 5, 1440),
                         Text("公告地址自动跟随当前看板；未连接时使用作者公开接口。", 12)
                     }
                 }),
@@ -997,7 +997,7 @@ public sealed class ExamReminderSettingsPage : SettingsPageBase
             {
                 Content = new TextBlock { Text = source.Name, TextWrapping = TextWrapping.Wrap },
                 IsChecked = _store.Settings.SuppressedProviders.Contains(source.Id, StringComparer.OrdinalIgnoreCase),
-                IsEnabled = _suppression.Supported
+                IsEnabled = _suppression.Supported && !_store.IsManagedLocked("suppressedProviders")
             };
             check.Click += (_, _) =>
             {
@@ -1136,7 +1136,7 @@ public sealed class ExamReminderSettingsPage : SettingsPageBase
         string.Join(";", items.Select(x => $"{x.ReadKey}|{_announcements.IsRead(x)}")) +
         $"|{source}|{items.Count}|{unreadOnly}|{string.Join(",", _expandedAnnouncements.OrderBy(x => x))}";
 
-    private Control Switch(string title, string help, Func<PluginSettings, bool> get, Action<PluginSettings, bool> set, Func<PluginSettings, bool>? enabled = null)
+    private Control Switch(string settingId, string title, string help, Func<PluginSettings, bool> get, Action<PluginSettings, bool> set, Func<PluginSettings, bool>? enabled = null)
     {
         var toggle = new ToggleSwitch { VerticalAlignment = VerticalAlignment.Center, OnContent = "开启", OffContent = "关闭" };
         toggle.PropertyChanged += (_, e) =>
@@ -1144,10 +1144,10 @@ public sealed class ExamReminderSettingsPage : SettingsPageBase
             if (!_refreshing && e.Property == ToggleButton.IsCheckedProperty) Save(() => _store.Update(s => set(s, toggle.IsChecked == true)));
         };
         _loaders.Add(() => { toggle.IsChecked = get(_store.Settings); toggle.IsEnabled = enabled?.Invoke(_store.Settings) ?? true; });
-        return SettingRow(title, help, toggle);
+        return ManagedRow(settingId, SettingRow(title, help, toggle));
     }
 
-    private Control Number(string title, string help, Func<PluginSettings, int> get, Action<PluginSettings, int> set, int min, int max, Func<PluginSettings, bool>? enabled = null)
+    private Control Number(string settingId, string title, string help, Func<PluginSettings, int> get, Action<PluginSettings, int> set, int min, int max, Func<PluginSettings, bool>? enabled = null)
     {
         var number = new NumericUpDown { Minimum = min, Maximum = max, Increment = 1, FormatString = "0", Width = 116, HorizontalAlignment = HorizontalAlignment.Right };
         number.ValueChanged += (_, _) =>
@@ -1159,10 +1159,10 @@ public sealed class ExamReminderSettingsPage : SettingsPageBase
             if (!number.IsKeyboardFocusWithin) number.Value = get(_store.Settings);
             number.IsEnabled = enabled?.Invoke(_store.Settings) ?? true;
         });
-        return SettingRow(title, help, number);
+        return ManagedRow(settingId, SettingRow(title, help, number));
     }
 
-    private Control TextSetting(string title, string help, Func<PluginSettings, string> get, Action<PluginSettings, string> set)
+    private Control TextSetting(string settingId, string title, string help, Func<PluginSettings, string> get, Action<PluginSettings, string> set)
     {
         var box = new TextBox { MaxLength = 2000, HorizontalAlignment = HorizontalAlignment.Stretch };
         box.LostFocus += (_, _) =>
@@ -1170,7 +1170,14 @@ public sealed class ExamReminderSettingsPage : SettingsPageBase
             if (!_refreshing && box.Text != get(_store.Settings)) Save(() => _store.Update(s => set(s, box.Text ?? "")));
         };
         _loaders.Add(() => { if (!box.IsFocused) box.Text = get(_store.Settings); });
-        return new StackPanel { Spacing = 6, Children = { Text(title, 14, true), Text(help, 12), box } };
+        return ManagedRow(settingId, new StackPanel { Spacing = 6, Children = { Text(title, 14, true), Text(help, 12), box } });
+    }
+
+    private Control ManagedRow(string settingId, Control content)
+    {
+        var notice = Text("由学校管理端统一设置", 12);
+        _loaders.Add(() => { var locked = _store.IsManagedLocked(settingId); content.IsEnabled = !locked; notice.IsVisible = locked; });
+        return new StackPanel { Spacing = 4, Children = { content, notice } };
     }
 
     private void Save(Action action)
@@ -1178,6 +1185,7 @@ public sealed class ExamReminderSettingsPage : SettingsPageBase
         try
         {
             action();
+            _sync.Reschedule();
             if (_store.SaveError is {} saveError) SetFeedback(saveError, true);
             else SetFeedback("设置已保存");
         }

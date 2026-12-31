@@ -228,6 +228,25 @@ internal static class Program
         var folder = Path.Combine(Path.GetTempPath(), "exam-reminder-check-" + Guid.NewGuid().ToString("N"));
         var store = new PluginSettingsStore(folder);
         store.Update(x => { x.BaseUrl = "http://exam-server"; x.ReminderMinutes = [30, 10]; });
+        var remote = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>("""{"syncSeconds":90,"enableSpeech":false,"reminderMinutes":[30,10]}""")!;
+        store.ApplyManaged(1, remote, ["syncSeconds", "enableSpeech"]);
+        store.Update(x => { x.SyncSeconds = 180; x.EnableSpeech = true; });
+        Check(store.Settings.SyncSeconds == 90 && !store.Settings.EnableSpeech && store.IsManagedLocked("syncSeconds"), "school locks are enforced by settings store, not only UI");
+        var managedReopened = new PluginSettingsStore(folder);
+        Check(managedReopened.Settings.ManagedSettingsRevision == 1 && managedReopened.IsManagedLocked("syncSeconds"), "management revision and locks survive restart/offline");
+        try { store.ApplyManaged(2, JsonSerializer.Deserialize<Dictionary<string, JsonElement>>("""{"syncSeconds":1,"enableSpeech":true}""")!, []); }
+        catch (ArgumentException) { }
+        Check(store.Settings.SyncSeconds == 90 && !store.Settings.EnableSpeech && store.Settings.ManagedSettingsRevision == 1, "invalid remote configuration is rejected as a whole");
+        store.ApplyManaged(2, new Dictionary<string, JsonElement>(), []);
+        Check(store.Settings.SyncSeconds == 60 && store.Settings.EnableSpeech && store.Settings.ReminderMinutes!.SequenceEqual([30,10]), "removing remote fields restores saved local values and unlocks");
+        store.ApplyManaged(1, remote, ["syncSeconds"]);
+        Check(store.Settings.ManagedSettingsRevision == 2 && store.Settings.SyncSeconds == 60, "late remote revisions cannot overwrite newer configuration");
+        var invalidFolder = Path.Combine(folder, "not-a-directory"); File.WriteAllText(invalidFolder, "blocker");
+        var unwritableStore = new PluginSettingsStore(invalidFolder);
+        try { unwritableStore.ApplyManaged(1, remote, ["syncSeconds"]); } catch (IOException) { }
+        Check(unwritableStore.Settings.ManagedSettingsRevision == 0 && unwritableStore.Settings.SyncSeconds == 60, "disk-write failure preserves last valid settings and revision");
+        ManagedSettingsSchema.Validate(ManagedSettingsSchema.Snapshot(store.Settings));
+        Check(ManagedSettingsSchema.Ids.Count() == 42, "all registered user settings are available to school management");
         store.MarkCompletedAction("exam|start");
         var reopened = new PluginSettingsStore(folder);
         Check(reopened.Settings.BaseUrl == "http://exam-server" && reopened.HasCompletedAction("exam|start"), "atomic config and action dedup survive restart");

@@ -1,0 +1,345 @@
+[
+  {
+    "id": "autoOpenBoard",
+    "label": "自动打开看板",
+    "group": "看板与保护",
+    "type": "boolean",
+    "default": true
+  },
+  {
+    "id": "enableExamGuard",
+    "label": "考试保护",
+    "group": "看板与保护",
+    "type": "boolean",
+    "default": true
+  },
+  {
+    "id": "browserLeadMinutes",
+    "label": "浏览器提前分钟数",
+    "group": "看板与保护",
+    "type": "number",
+    "default": 20,
+    "min": 1,
+    "max": 240
+  },
+  {
+    "id": "enableBeforeStartReminder",
+    "label": "考前提醒",
+    "group": "提醒类型",
+    "type": "boolean",
+    "default": true
+  },
+  {
+    "id": "enableStartReminder",
+    "label": "开考提醒",
+    "group": "提醒类型",
+    "type": "boolean",
+    "default": true
+  },
+  {
+    "id": "enableBeforeEndReminder",
+    "label": "结束前提醒",
+    "group": "提醒类型",
+    "type": "boolean",
+    "default": true
+  },
+  {
+    "id": "enableExamEndReminder",
+    "label": "考试结束提醒",
+    "group": "提醒类型",
+    "type": "boolean",
+    "default": true
+  },
+  {
+    "id": "enableExamChangeReminder",
+    "label": "考试变更提醒",
+    "group": "提醒类型",
+    "type": "boolean",
+    "default": true
+  },
+  {
+    "id": "enableDayBeforeReminder",
+    "label": "次日预告提醒",
+    "group": "提醒类型",
+    "type": "boolean",
+    "default": false
+  },
+  {
+    "id": "enableSpeech",
+    "label": "语音提醒",
+    "group": "提醒类型",
+    "type": "boolean",
+    "default": true
+  },
+  {
+    "id": "enableFifteenMinuteReminder",
+    "label": "提前15分钟提醒（旧版兼容）",
+    "group": "旧版兼容",
+    "type": "boolean",
+    "default": true
+  },
+  {
+    "id": "enableFiveMinuteReminder",
+    "label": "提前5分钟提醒（旧版兼容）",
+    "group": "旧版兼容",
+    "type": "boolean",
+    "default": true
+  },
+  {
+    "id": "reminderMinutes",
+    "label": "考前提醒节点（分钟）",
+    "group": "考前提醒",
+    "type": "integer-list",
+    "default": [
+      15,
+      5
+    ],
+    "min": 1,
+    "max": 1440,
+    "maxItems": 20
+  },
+  {
+    "id": "reminderTemplate",
+    "label": "考前文案",
+    "group": "考前提醒",
+    "type": "string",
+    "default": "距离{考试}开始还有{分钟}分钟，请做好准备。"
+  },
+  {
+    "id": "startTemplate",
+    "label": "开考文案",
+    "group": "考前提醒",
+    "type": "string",
+    "default": "{考试}现在开始。"
+  },
+  {
+    "id": "endReminderMinutes",
+    "label": "结束前提醒节点（分钟）",
+    "group": "结束提醒",
+    "type": "integer-list",
+    "default": [
+      15,
+      5
+    ],
+    "min": 1,
+    "max": 1440,
+    "maxItems": 20
+  },
+  {
+    "id": "endTemplate",
+    "label": "结束前文案",
+    "group": "结束提醒",
+    "type": "string",
+    "default": "距离{考试}结束还有{分钟}分钟，请检查答题卡。"
+  },
+  {
+    "id": "examEndTemplate",
+    "label": "考试结束文案",
+    "group": "结束提醒",
+    "type": "string",
+    "default": "{考试}已结束。"
+  },
+  {
+    "id": "examChangeTemplate",
+    "label": "变更提醒文案",
+    "group": "安排变更",
+    "type": "string",
+    "default": "考试安排已变更：{变更}"
+  },
+  {
+    "id": "dayBeforeReminderTime",
+    "label": "预告时间",
+    "group": "次日预告",
+    "type": "string",
+    "default": "17:30",
+    "format": "time"
+  },
+  {
+    "id": "dayBeforeTemplate",
+    "label": "预告文案",
+    "group": "次日预告",
+    "type": "string",
+    "default": "明天共 {数量} 场考试：首场 {首场} {首场时间}，末场 {末场} {末场时间}。"
+  },
+  {
+    "id": "reminderDurationSeconds",
+    "label": "提醒持续秒数",
+    "group": "提醒行为",
+    "type": "number",
+    "default": 10,
+    "min": 3,
+    "max": 120
+  },
+  {
+    "id": "reminderGraceSeconds",
+    "label": "提醒宽限秒数",
+    "group": "提醒行为",
+    "type": "number",
+    "default": 120,
+    "min": 0,
+    "max": 600
+  },
+  {
+    "id": "enableExamMode",
+    "label": "启用考试模式",
+    "group": "考试模式",
+    "type": "boolean",
+    "default": true
+  },
+  {
+    "id": "examModeLeadMinutes",
+    "label": "提前进入分钟数",
+    "group": "考试模式",
+    "type": "number",
+    "default": 15,
+    "min": 0,
+    "max": 240
+  },
+  {
+    "id": "examModeTailMinutes",
+    "label": "延后退出分钟数",
+    "group": "考试模式",
+    "type": "number",
+    "default": 0,
+    "min": 0,
+    "max": 240
+  },
+  {
+    "id": "sessionBoundaryHour",
+    "label": "上午/下午分界小时",
+    "group": "考试模式",
+    "type": "number",
+    "default": 13,
+    "min": 1,
+    "max": 23
+  },
+  {
+    "id": "enableAutoSync",
+    "label": "自动同步考试数据",
+    "group": "数据同步",
+    "type": "boolean",
+    "default": true
+  },
+  {
+    "id": "syncSeconds",
+    "label": "同步间隔（秒）",
+    "group": "数据同步",
+    "type": "number",
+    "default": 60,
+    "min": 30,
+    "max": 3600
+  },
+  {
+    "id": "fullSyncMinutes",
+    "label": "完整同步间隔（分钟）",
+    "group": "数据同步",
+    "type": "number",
+    "default": 10,
+    "min": 1,
+    "max": 1440
+  },
+  {
+    "id": "requestTimeoutSeconds",
+    "label": "请求超时（秒）",
+    "group": "数据同步",
+    "type": "number",
+    "default": 10,
+    "min": 3,
+    "max": 60
+  },
+  {
+    "id": "maxRetryMinutes",
+    "label": "最大重试时间（分钟）",
+    "group": "数据同步",
+    "type": "number",
+    "default": 10,
+    "min": 1,
+    "max": 120
+  },
+  {
+    "id": "staggerRequests",
+    "label": "错峰请求",
+    "group": "数据同步",
+    "type": "boolean",
+    "default": true
+  },
+  {
+    "id": "useOfflineCache",
+    "label": "启用离线缓存",
+    "group": "离线策略",
+    "type": "boolean",
+    "default": true
+  },
+  {
+    "id": "cacheMaxHours",
+    "label": "缓存有效时间（小时）",
+    "group": "离线策略",
+    "type": "number",
+    "default": 24,
+    "min": 1,
+    "max": 168
+  },
+  {
+    "id": "offlineChecksBeforeReopen",
+    "label": "离线检查次数",
+    "group": "离线策略",
+    "type": "number",
+    "default": 2,
+    "min": 1,
+    "max": 10
+  },
+  {
+    "id": "browserCooldownSeconds",
+    "label": "浏览器冷却时间（秒）",
+    "group": "离线策略",
+    "type": "number",
+    "default": 120,
+    "min": 30,
+    "max": 3600
+  },
+  {
+    "id": "maxBrowserCooldownMinutes",
+    "label": "最大冷却时间（分钟）",
+    "group": "离线策略",
+    "type": "number",
+    "default": 15,
+    "min": 1,
+    "max": 120
+  },
+  {
+    "id": "schoolTimeZone",
+    "label": "学校时区",
+    "group": "时区与来源",
+    "type": "string",
+    "default": "Asia/Shanghai",
+    "format": "timezone"
+  },
+  {
+    "id": "suppressedProviders",
+    "label": "屏蔽的 ClassIsland 提醒提供方 ID",
+    "group": "时区与来源",
+    "type": "string-list",
+    "default": [
+      "08F0D9C3-C770-4093-A3D0-02F3D90C24BC",
+      "8FBC3A26-6D20-44DD-B895-B9411E3DDC51"
+    ],
+    "maxItems": 100,
+    "format": "guid"
+  },
+  {
+    "id": "enableAnnouncements",
+    "label": "启用作者公告",
+    "group": "公告",
+    "type": "boolean",
+    "default": true
+  },
+  {
+    "id": "announcementRefreshMinutes",
+    "label": "公告刷新间隔（分钟）",
+    "group": "公告",
+    "type": "number",
+    "default": 30,
+    "min": 5,
+    "max": 1440
+  }
+]

@@ -7,7 +7,7 @@ namespace ClassIsland.ExamReminder.Services;
 
 public sealed class ExamBoardClient : IDisposable
 {
-    public const string ClientVersion = "0.3.2.1";
+    public const string ClientVersion = "0.3.3.0";
     private static string HostVersion => System.Reflection.Assembly.GetEntryAssembly()?.GetName().Version?.ToString() ?? string.Empty;
     private readonly HttpClient _http;
     private readonly HttpClient _onlineHttp;
@@ -62,7 +62,7 @@ public sealed class ExamBoardClient : IDisposable
     {
         if (settings.ServiceMode != "online")
             return await PostAsync<ExamBoardBootstrapResponse>(settings.BaseUrl,
-                new { action = "plugin-bootstrap", pluginInstanceId = settings.PluginInstanceId, clientSecret = settings.ClientSecret, apiVersion = 2, clientVersion = ClientVersion, hostVersion = HostVersion, identitySchemaVersion = settings.IdentitySchemaVersion, machineFingerprintHash = settings.MachineFingerprintHash, knownVersion, includeCompletedToday = true },
+                new { action = "plugin-bootstrap", pluginInstanceId = settings.PluginInstanceId, clientSecret = settings.ClientSecret, apiVersion = 2, clientVersion = ClientVersion, hostVersion = HostVersion, identitySchemaVersion = settings.IdentitySchemaVersion, machineFingerprintHash = settings.MachineFingerprintHash, knownVersion, includeCompletedToday = true, managementProtocolVersion = 1, settingsRevision = settings.ManagedSettingsRevision, actualSettings = ManagedSettingsSchema.Snapshot(settings) },
                 cancellationToken);
 
         var result = await PostAsync<OnlineExamBootstrapResponse>(settings.BaseUrl,
@@ -124,10 +124,53 @@ public sealed class ExamBoardClient : IDisposable
                 hostVersion = HostVersion,
                 identitySchemaVersion = settings.IdentitySchemaVersion,
                 machineFingerprintHash = settings.MachineFingerprintHash,
+                pluginVersion = ClientVersion,
+                settingsRevision = settings.ManagedSettingsRevision,
+                actualSettings = ManagedSettingsSchema.Snapshot(settings),
                 commandId,
                 status,
                 error = error ?? string.Empty,
             }, cancellationToken);
+
+    public async Task<byte[]> DownloadUpdatePackageAsync(PluginSettings settings, PluginManagementCommand command, CancellationToken cancellationToken)
+    {
+        if (!command.Payload.TryGetValue("releaseId", out var releaseValue) || releaseValue.ValueKind != JsonValueKind.String ||
+            !command.Payload.TryGetValue("partsTotal", out var partsValue) || !partsValue.TryGetInt32(out var total) || total < 1 || total > 40 ||
+            !command.Payload.TryGetValue("bytes", out var bytesValue) || !bytesValue.TryGetInt32(out var size) || size < 22 || size > 20 * 1024 * 1024)
+            throw new InvalidDataException("学校下发的插件包信息无效");
+        using var output = new MemoryStream(size);
+        for (var part = 0; part < total; part++)
+        {
+            if (part > 0) await Task.Delay(550, cancellationToken);
+            var result = await PostAsync<PackagePartResponse>(settings.BaseUrl, new
+            {
+                action = "plugin-release-package", releaseId = releaseValue.GetString(), commandId = command.Id, part,
+                pluginInstanceId = settings.PluginInstanceId, clientSecret = settings.ClientSecret,
+                identitySchemaVersion = settings.IdentitySchemaVersion, machineFingerprintHash = settings.MachineFingerprintHash
+            }, cancellationToken);
+            if (!result.IsSuccess || result.Value?.Ok != true || result.Value.Part != part)
+                throw new IOException(result.Error ?? "插件包下载失败");
+            if (result.Value.Content.Length > 700000) throw new InvalidDataException("插件包分块过大");
+            byte[] content;
+            try { content = Convert.FromBase64String(result.Value.Content); }
+            catch (FormatException ex) { throw new InvalidDataException("插件包分块格式无效", ex); }
+            if (output.Length + content.Length > size) throw new InvalidDataException("插件包长度超过声明大小");
+            output.Write(content);
+        }
+        if (output.Length != size) throw new InvalidDataException("插件包下载不完整");
+        var bytes = output.ToArray();
+        if (!command.Payload.TryGetValue("sha256", out var checksum) ||
+            !string.Equals(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)), checksum.GetString(), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("插件包完整性校验失败，请重新下发");
+        return bytes;
+    }
+
+    private sealed class PackagePartResponse
+    {
+        public bool Ok { get; set; }
+        public int Part { get; set; }
+        public string Content { get; set; } = string.Empty;
+    }
 
     private async Task<ClientResult<T>> PostAsync<T>(string baseUrl, object body, CancellationToken cancellationToken,
         bool requireHttps = false, bool online = false)

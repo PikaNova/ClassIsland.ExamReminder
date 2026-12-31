@@ -8,7 +8,7 @@ public sealed class PluginSettingsStore
     private readonly object _gate = new();
     private readonly string _folder;
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true, WriteIndented = true };
-    public PluginSettings Settings { get; }
+    public PluginSettings Settings { get; private set; }
     public string? SaveError { get; private set; }
     public event EventHandler? Changed;
 
@@ -21,19 +21,92 @@ public sealed class PluginSettingsStore
         Normalize(Settings);
     }
 
+    public bool IsManagedLocked(string id) { lock (_gate) return Settings.ManagedLockedSettings.Contains(id, StringComparer.Ordinal); }
+
+    public PluginSettings Snapshot()
+    {
+        lock (_gate) return JsonSerializer.Deserialize<PluginSettings>(JsonSerializer.Serialize(Settings, JsonOptions), JsonOptions)!;
+    }
+
     public void Update(Action<PluginSettings> update)
     {
         lock (_gate)
         {
-            var before = JsonSerializer.Serialize(Settings, JsonOptions);
-            update(Settings);
-            Normalize(Settings);
-            var after = JsonSerializer.Serialize(Settings, JsonOptions);
-            if (before == after) return;
-            try { WriteAtomic("Settings.json", after); SaveError = null; }
-            catch (Exception ex) { SaveError = $"设置未保存：{ex.Message}"; }
+            var candidate = Snapshot();
+            update(candidate);
+            if (candidate.BaseUrl != Settings.BaseUrl || candidate.ServiceMode != Settings.ServiceMode || candidate.PluginInstanceId != Settings.PluginInstanceId)
+            {
+                foreach (var (id, original) in Settings.ManagedLocalSettings) ManagedSettingsSchema.Set(candidate, id, original);
+                candidate.ManagedLocalSettings = []; candidate.ManagedLockedSettings = []; candidate.ManagedSettingsRevision = 0; candidate.PendingUpdateVersion = "";
+            }
+            else
+            {
+                foreach (var id in Settings.ManagedLockedSettings)
+                    ManagedSettingsSchema.Property(id).SetValue(candidate, ManagedSettingsSchema.Property(id).GetValue(Settings));
+                // Keep the latest unlocked local choice for a later release from management.
+                var oldValues = ManagedSettingsSchema.Snapshot(Settings);
+                foreach (var id in Settings.ManagedLocalSettings.Keys)
+                    if (!Settings.ManagedLockedSettings.Contains(id) && JsonSerializer.Serialize(ManagedSettingsSchema.Property(id).GetValue(candidate)) != oldValues[id].GetRawText())
+                        candidate.ManagedLocalSettings[id] = JsonSerializer.SerializeToElement(ManagedSettingsSchema.Property(id).GetValue(candidate));
+            }
+            Normalize(candidate);
+            Commit(candidate);
         }
         Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void ApplyManaged(long revision, IReadOnlyDictionary<string, JsonElement> values, IReadOnlyList<string> locks)
+    {
+        lock (_gate)
+        {
+            if (revision <= Settings.ManagedSettingsRevision) return;
+            ManagedSettingsSchema.Validate(values);
+            if (locks.Any(id => !values.ContainsKey(id))) throw new ArgumentException("学校锁定字段必须有对应设置值");
+            var candidate = Snapshot();
+            foreach (var (id, original) in candidate.ManagedLocalSettings.ToArray())
+                if (!values.ContainsKey(id)) { ManagedSettingsSchema.Set(candidate, id, original); candidate.ManagedLocalSettings.Remove(id); }
+            var originals = ManagedSettingsSchema.Snapshot(candidate);
+            foreach (var (id, value) in values)
+            {
+                candidate.ManagedLocalSettings.TryAdd(id, originals[id]);
+                ManagedSettingsSchema.Set(candidate, id, value);
+            }
+            if (!values.ContainsKey("reminderMinutes") && (values.ContainsKey("enableFifteenMinuteReminder") || values.ContainsKey("enableFiveMinuteReminder")))
+            {
+                candidate.ReminderMinutes = (candidate.ReminderMinutes ?? []).Where(n => n != 15 && n != 5).ToList();
+                if (candidate.EnableFifteenMinuteReminder) candidate.ReminderMinutes.Add(15);
+                if (candidate.EnableFiveMinuteReminder) candidate.ReminderMinutes.Add(5);
+            }
+            candidate.ManagedSettingsRevision = revision;
+            candidate.ManagedLockedSettings = locks.Distinct(StringComparer.Ordinal).ToList();
+            Normalize(candidate);
+            if (!Commit(candidate)) throw new IOException(SaveError);
+        }
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    private bool Commit(PluginSettings candidate)
+    {
+        var json = JsonSerializer.Serialize(candidate, JsonOptions);
+        if (json == JsonSerializer.Serialize(Settings, JsonOptions)) return true;
+        try { WriteAtomic("Settings.json", json); SaveError = null; }
+        catch (Exception ex) { SaveError = $"设置未保存：{ex.Message}"; return false; }
+        Settings = candidate;
+        return true;
+    }
+
+    public string StagedUpdatePath => Path.Combine(_folder, "Updates", "SchoolUpdate.cipx");
+
+    public string StageUpdatePackage(byte[] bytes)
+    {
+        lock (_gate)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(StagedUpdatePath)!);
+            var temporary = StagedUpdatePath + ".tmp";
+            File.WriteAllBytes(temporary, bytes);
+            File.Move(temporary, StagedUpdatePath, true);
+            return StagedUpdatePath;
+        }
     }
 
     public bool HasCompletedAction(string key)
@@ -105,6 +178,7 @@ public sealed class PluginSettingsStore
         value.SchoolTimeZone = string.IsNullOrWhiteSpace(value.SchoolTimeZone) ? "Asia/Shanghai" : value.SchoolTimeZone;
         value.SuppressedProviders ??= [];
         value.CompletedActions ??= [];
+        value.ManagedLocalSettings ??= [];
         value.ManagedLockedSettings ??= [];
         value.ReadAnnouncements ??= [];
         value.OfflineChecksBeforeReopen = Math.Clamp(value.OfflineChecksBeforeReopen, 1, 10);

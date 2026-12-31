@@ -64,7 +64,7 @@ public sealed class ExamReminderProviderSettingsControl : NotificationProviderCo
             {
                 var enabled = check.IsChecked == true;
                 _store.Update(settings => ExamSchedule.SetReminderTypeEnabled(settings, item.Type, enabled));
-                SetProviderSetting(item.Type, enabled);
+                SetProviderSetting(item.Type, ExamSchedule.IsReminderTypeEnabled(_store.Settings, item.Type));
             };
             _checks[item.Type] = check;
             panel.Children.Add(check);
@@ -97,7 +97,12 @@ public sealed class ExamReminderProviderSettingsControl : NotificationProviderCo
     private void Refresh()
     {
         foreach (var (type, check) in _checks)
+        {
             check.IsChecked = ExamSchedule.IsReminderTypeEnabled(_store.Settings, type);
+            var id = type switch { ReminderType.Upcoming => "enableBeforeStartReminder", ReminderType.Start => "enableStartReminder", ReminderType.BeforeEnd => "enableBeforeEndReminder", ReminderType.Ended => "enableExamEndReminder", ReminderType.ScheduleChange => "enableExamChangeReminder", _ => "enableDayBeforeReminder" };
+            check.IsEnabled = !_store.IsManagedLocked(id);
+            ToolTip.SetTip(check, check.IsEnabled ? null : "由学校管理端统一设置");
+        }
     }
 
     private void SetProviderSetting(ReminderType type, bool enabled)
