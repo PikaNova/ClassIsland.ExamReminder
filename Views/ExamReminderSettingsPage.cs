@@ -15,6 +15,7 @@ using ClassIsland.ExamReminder.Models;
 using ClassIsland.ExamReminder.Services;
 using ClassIsland.Shared;
 using Markdown.Avalonia;
+using FluentAvalonia.UI.Controls;
 
 namespace ClassIsland.ExamReminder.Views;
 
@@ -58,6 +59,7 @@ public sealed class ExamReminderSettingsPage : SettingsPageBase
     private readonly ReminderSuppressionService _suppression;
     private readonly AnnouncementService _announcements;
     private readonly DeviceIdentityService _identityService;
+    private readonly PluginUpdateInstaller _updateInstaller;
     private readonly List<Action> _loaders = [];
     private readonly ComboBox _serviceMode = new() { Width = 160, ItemsSource = new[] { "学校版", "在线版" } };
     private readonly TextBox _url = new() { Watermark = "http://192.168.1.20:3000 或 https://exam.example.com" };
@@ -98,6 +100,8 @@ public sealed class ExamReminderSettingsPage : SettingsPageBase
     private readonly TextBlock _updateTime = Text("", 12);
     private readonly TextBox _updatePackagePath = new() { IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontSize = 12 };
     private readonly ProgressBar _updateProgress = new() { Minimum = 0, Maximum = 100, Height = 5, IsVisible = false };
+    private bool _installingUpdate;
+    private readonly Button _installUpdate = new() { Content = "安装并重启" };
     private readonly Button _copyUpdatePath = new() { Content = "复制安装包路径" };
     private readonly Button _checkUpdateTask = new() { Content = "检查更新任务" };
     private readonly Expander _updateGuide = new() { Header = "如何安装更新" };
@@ -131,9 +135,9 @@ public sealed class ExamReminderSettingsPage : SettingsPageBase
     private DateTimeOffset _feedbackExpiresAt = DateTimeOffset.MaxValue;
 
     public ExamReminderSettingsPage(PluginSettingsStore store, ExamBoardClient client, ExamSyncService sync,
-        ExternalUriLauncher launcher, ReminderSuppressionService suppression, AnnouncementService announcements, DeviceIdentityService identityService)
+        ExternalUriLauncher launcher, ReminderSuppressionService suppression, AnnouncementService announcements, DeviceIdentityService identityService, PluginUpdateInstaller? updateInstaller = null)
     {
-        _store = store; _client = client; _sync = sync; _launcher = launcher; _suppression = suppression; _announcements = announcements; _identityService = identityService;
+        _store = store; _client = client; _sync = sync; _launcher = launcher; _suppression = suppression; _announcements = announcements; _identityService = identityService; _updateInstaller = updateInstaller ?? new PluginUpdateInstaller(store, client);
         EnsureThemeFallbacks();
         StylePrimary(_connect);
         StylePrimary(_markAllRead);
@@ -459,13 +463,15 @@ public sealed class ExamReminderSettingsPage : SettingsPageBase
 
     private Border BuildUpdateCard()
     {
-        StylePrimary(_copyUpdatePath);
+        StylePrimary(_installUpdate);
+        StyleSecondary(_copyUpdatePath);
         StyleSecondary(_checkUpdateTask);
+        _installUpdate.Click += async (_, _) => await InstallUpdateAsync();
         _copyUpdatePath.Click += async (_, _) => await CopyUpdatePathAsync();
         _checkUpdateTask.Click += (_, _) =>
         {
             _sync.RequestImmediateSync();
-            SetFeedback("已请求检查学校更新任务；失败任务需要管理员先在插件中心重试。");
+            SetFeedback("已请求检查学校更新任务；中断下载将继续，校验失败的任务仍需管理员重试。");
         };
         Themed(_updateError, TextBlock.ForegroundProperty, CriticalBrush);
         var versions = new Grid { ColumnDefinitions = new("*,*"), ColumnSpacing = 16 };
@@ -476,17 +482,17 @@ public sealed class ExamReminderSettingsPage : SettingsPageBase
             Spacing = 8,
             Children =
             {
-                Text("1. 等待状态变为“待手动安装”，复制下方安装包完整路径。若学校只下发了版本号，请先向管理员获取 .cipx 文件。", 13),
-                Text("2. 打开 ClassIsland 的插件管理页，导入此 .cipx 文件；文件选择窗口中可粘贴完整路径。确认插件名称及版本后安装。", 13),
-                Text("3. 按 ClassIsland 提示重启。回到此页核对“当前运行版本”，联网后学校管理端会确认安装结果。", 13),
-                Text("回滚也使用上述安装流程。下载完成不会自动安装或重启 ClassIsland。", 12)
+                Text("1. 联网后自动下载，断网或退出会保留已完成的分块。等待状态变为“待确认安装”。", 13),
+                Text("2. 确认当前可以中断 ClassIsland，点击“安装并重启”，核对学校地址和目标版本后确认；选择“稍后”不会提交安装。", 13),
+                Text("3. 重启后核对“当前运行版本”，联网后学校管理端会确认安装结果。回滚同样需要本机确认。", 13),
+                Text("若一键安装不可用，可复制下方路径，在 ClassIsland 插件管理页手动导入。只下发版本号的任务需先向管理员获取 .cipx 文件。", 12)
             }
         };
         return Card("插件更新", new StackPanel
         {
             Spacing = 12,
             Children = { versions, _updateChip, _updateSummary, _updateProgress, _updateError,
-                _updatePackagePath, Buttons(_copyUpdatePath, _checkUpdateTask), _updateTime, _updateGuide }
+                _updatePackagePath, Buttons(_installUpdate, _copyUpdatePath, _checkUpdateTask), _updateTime, _updateGuide }
         });
     }
 
@@ -501,7 +507,8 @@ public sealed class ExamReminderSettingsPage : SettingsPageBase
         {
             "pending" => "等待领取",
             "downloading" => "下载与校验中",
-            "manual_required" => available ? "待手动安装" : update?.PackageReady == true ? "安装包已不在原位置" : "需获取安装包",
+            "queued" => "已提交，等待重启",
+            "manual_required" => available ? "待确认安装" : update?.PackageReady == true ? "安装包已不在原位置" : "需获取安装包",
             "installed" => "版本已匹配",
             "failed" => "更新失败",
             "interrupted" => "下载中断",
@@ -514,19 +521,20 @@ public sealed class ExamReminderSettingsPage : SettingsPageBase
             "installed" => ChipTone.Success,
             "failed" => ChipTone.Critical,
             "manual_required" or "interrupted" or "expired" => ChipTone.Caution,
-            "pending" or "downloading" => ChipTone.Accent,
+            "pending" or "downloading" or "queued" => ChipTone.Accent,
             _ => ChipTone.Neutral
         });
         _updateSummary.Text = status switch
         {
             "pending" => "学校已设置目标版本，等待领取更新任务。",
             "downloading" => $"正在下载学校插件包（{Math.Max(0, _sync.UpdateDownloadProgress)}%），完成后校验完整性。",
-            "manual_required" => available ? "安装包已下载并通过完整性校验。请在 ClassIsland 中导入并确认安装。" :
-                update?.PackageReady == true ? "原位置没有找到安装包。如果尚未安装，请让管理员重试更新任务；若已移动，请使用移动后的文件。" :
+            "queued" => "安装包已交给 ClassIsland，将在重启后安装；当前尚未确认安装成功。",
+            "manual_required" => available ? "安装包已就绪。点击“安装并重启”确认后，由 ClassIsland 在下次启动时安装。" :
+                update?.PackageReady == true ? "原位置没有找到安装包。如果尚未安装，请让管理员重新下发版本包；若已移动，请使用移动后的文件。" :
                 "此任务未附带可下载的插件包。请向学校管理员获取对应版本的 .cipx 文件。",
             "installed" => "当前运行版本与学校目标一致。学校管理端将在联网心跳后确认安装结果。",
             "failed" => "请让管理员查看失败原因并在插件中心重试，再检查更新任务。",
-            "interrupted" => "上次下载未完成，联网后检查更新任务。下载将重新开始，不会自动安装。",
+            "interrupted" => "已保留完整分块，联网且学校任务有效时继续下载；不会自动安装或重启。",
             "cancelled" or "expired" => "此任务不再提供安装操作，请等待学校下发新的更新任务。",
             _ => settings.IsPaired ? "学校下发插件更新后，下载和安装状态会显示在这里。" : "连接学校并完成班级配对后，可领取管理员下发的插件更新。"
         };
@@ -536,8 +544,13 @@ public sealed class ExamReminderSettingsPage : SettingsPageBase
         _updateError.IsVisible = _updateError.Text.Length > 0;
         _updatePackagePath.Text = update?.PackageReady == true ? _store.StagedUpdatePath : "";
         _updatePackagePath.IsVisible = update?.PackageReady == true;
-        _copyUpdatePath.IsEnabled = status == "manual_required" && available;
-        _checkUpdateTask.IsEnabled = settings.ServiceMode == "school" && settings.IsPaired && status != "downloading";
+        var unavailable = _updateInstaller.UnavailableReason(update);
+        _installUpdate.IsEnabled = !_installingUpdate && available && unavailable.Length == 0;
+        _installUpdate.Content = _installingUpdate ? "正在复核安装…" : "安装并重启";
+        ToolTip.SetTip(_installUpdate, unavailable.Length == 0 ? "确认后安装，并重启 ClassIsland" : unavailable);
+        if (status == "manual_required" && available && unavailable.Length > 0) _updateSummary.Text = unavailable;
+        _copyUpdatePath.IsEnabled = !_installingUpdate && status == "manual_required" && available;
+        _checkUpdateTask.IsEnabled = !_installingUpdate && settings.ServiceMode == "school" && settings.IsPaired && status != "downloading";
         _updateTime.Text = update?.UpdatedAt is {} time ? $"最近更新：{time.ToLocalTime():MM-dd HH:mm:ss}" : "";
         _updateTime.IsVisible = update?.UpdatedAt is not null;
         var guideKey = $"{update?.CommandId}|{update?.TargetVersion}|{status}";
@@ -546,6 +559,44 @@ public sealed class ExamReminderSettingsPage : SettingsPageBase
             if (status == "manual_required") _updateGuide.IsExpanded = true;
             _updateGuideKey = guideKey;
         }
+    }
+
+    private async Task InstallUpdateAsync()
+    {
+        if (_installingUpdate) return;
+        var owner = _store.Snapshot();
+        var update = owner.SchoolUpdate;
+        var unavailable = _updateInstaller.UnavailableReason(update);
+        if (unavailable.Length > 0) { SetFeedback(unavailable, true); return; }
+        var topLevel = TopLevel.GetTopLevel(this);
+        if (topLevel is null) { SetFeedback("当前无法显示安装确认，请稍后重试。", true); return; }
+        _installingUpdate = true;
+        RefreshStatus();
+        try
+        {
+            var dialog = new ContentDialog
+            {
+                Title = "安装学校插件更新？",
+                Content = new StackPanel
+                {
+                    Spacing = 10,
+                    Children =
+                    {
+                        Text($"考试提醒  {ExamBoardClient.ClientVersion} → {update!.TargetVersion}", 15, true),
+                        Text($"学校：{owner.BaseUrl}", 13),
+                        Text("插件包含可执行代码，请确认信任此学校提供的版本包。确认后会立即重启 ClassIsland，中断当前提醒和显示，请避开考试时段。", 13),
+                        Text("安装前会再次联网确认任务有效并校验安装包；选择“稍后”不会提交安装。", 13)
+                    }
+                },
+                PrimaryButtonText = "安装并重启", CloseButtonText = "稍后", DefaultButton = ContentDialogButton.Close
+            };
+            if (await dialog.ShowAsync(topLevel) != ContentDialogResult.Primary) return;
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await _updateInstaller.InstallAndRestartAsync(owner, update!, timeout.Token);
+        }
+        catch (OperationCanceledException) { SetFeedback("安装复核超时，未能完成操作，请检查网络和本机更新状态。", true); }
+        catch (Exception ex) { SetFeedback(ex.Message, true); }
+        finally { _installingUpdate = false; RefreshStatus(); }
     }
 
     private async Task CopyUpdatePathAsync()

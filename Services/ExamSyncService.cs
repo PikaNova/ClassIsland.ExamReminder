@@ -402,7 +402,12 @@ public sealed class ExamSyncService : BackgroundService
         }
 
         var command = management.Command;
+        var localUpdate = _store.Settings.SchoolUpdate;
+        if (command is null && localUpdate is { Status: "interrupted", DownloadCommand: not null } &&
+            localUpdate.TargetVersion == management.DesiredVersion && management.UpdateStatus is not ("failed" or "cancelled" or "expired"))
+            command = localUpdate.DownloadCommand;
         if (command is null) return;
+        if (command.Action == "plugin.install-update" && localUpdate?.CommandId == command.Id && localUpdate.ResumeAfter > DateTimeOffset.UtcNow) return;
         if (command.Action == "plugin.apply-settings")
         {
             var receipt = await _client.ReportManagementEventAsync(_store.Snapshot(), command.Id, "succeeded", null, cancellationToken);
@@ -430,8 +435,10 @@ public sealed class ExamSyncService : BackgroundService
         if (update is null) return;
         if (update.TargetVersion == ExamBoardClient.ClientVersion)
             update = update with { Status = "installed", PackageReady = false, Error = "" };
+        else if (update.Status == "queued")
+            update = update with { Status = "manual_required", Error = "上次提交安装后仍在运行旧版本，请检查宿主安装结果，或使用手动导入。" };
         else if (update.Status == "downloading")
-            update = update with { Status = "interrupted", PackageReady = false, Error = "上次下载未完成，请联网检查更新任务；未保存的分块将重新下载。" };
+            update = update with { Status = "interrupted", PackageReady = false, Error = "上次下载已中断，已完成的分块已保留，联网后将继续下载。" };
         if (update == previous) return;
         try { _store.SaveSchoolUpdate(settings, update); }
         catch (IOException ex) { RuntimeError = $"更新状态未保存：{ex.Message}"; }
@@ -463,6 +470,7 @@ public sealed class ExamSyncService : BackgroundService
     {
         var targetVersion = command.Payload.TryGetValue("targetVersion", out var target)
             ? target.GetString() ?? management.DesiredVersion : management.DesiredVersion;
+        var previous = _store.Settings.SchoolUpdate;
         var update = new PluginUpdateState { CommandId = command.Id, TargetVersion = targetVersion };
         if (targetVersion == ExamBoardClient.ClientVersion)
         {
@@ -475,30 +483,48 @@ public sealed class ExamSyncService : BackgroundService
         {
             if (command.Payload.ContainsKey("releaseId"))
             {
-                var staged = _store.Settings.SchoolUpdate;
-                if (staged?.CommandId == command.Id && staged.TargetVersion == targetVersion && staged.PackageReady && File.Exists(_store.StagedUpdatePath))
-                    update = staged;
+                var package = PluginUpdatePackage.FromCommand(command);
+                var reuse = previous?.TargetVersion == targetVersion && previous.Package == package && Guid.TryParseExact(previous.CacheId, "N", out _);
+                update = update with
+                {
+                    Package = package, DownloadCommand = command,
+                    CacheId = reuse ? previous!.CacheId : Guid.NewGuid().ToString("N")
+                };
+                if (reuse && previous!.PackageReady && File.Exists(_store.StagedUpdatePath))
+                    update = update with { Status = "manual_required", PackageReady = true };
                 else
                 {
                     if (!_store.SaveSchoolUpdate(settings, update with { Status = "downloading" })) return;
                     Volatile.Write(ref _updateDownloadProgress, 0);
                     await _client.ReportManagementEventAsync(settings, command.Id, "running", null, cancellationToken);
-                    var bytes = await _client.DownloadUpdatePackageAsync(settings, command, cancellationToken,
+                    var path = await _client.DownloadUpdatePackageAsync(settings, command, update, cancellationToken,
                         value => Volatile.Write(ref _updateDownloadProgress, value));
                     update = update with { Status = "manual_required", PackageReady = true };
-                    if (!_store.SaveSchoolUpdate(settings, update, bytes)) return;
+                    if (!_store.SaveSchoolUpdate(settings, update, packagePath: path)) return;
+                    try { _store.ClearCompletedDownload(update); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    { RuntimeError = $"更新包已就绪，但下载缓存未清理：{ex.Message}"; }
                 }
             }
-            else
-            {
-                update = update with { Status = "manual_required" };
-                if (!_store.SaveSchoolUpdate(settings, update)) return;
-            }
+            else update = update with { Status = "manual_required" };
+            if (!_store.SaveSchoolUpdate(settings, update)) return;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            _store.SaveSchoolUpdate(settings, update with { Status = "interrupted", PackageReady = false, Error = "下载已中断，下次联网后重新检查更新任务。" });
+            _store.SaveSchoolUpdate(settings, update with { Status = "interrupted", Error = "下载已中断，已完成的分块已保留，联网后继续。" });
             throw;
+        }
+        catch (OperationCanceledException) when (!_store.IsCurrentSchoolOwner(settings)) { return; }
+        catch (PluginUpdateRequestException ex) when (ex.CanResume)
+        {
+            var delay = Math.Max(settings.SyncSeconds, ex.RetryAfter?.TotalSeconds ?? 0);
+            _store.SaveSchoolUpdate(settings, update with
+            {
+                Status = "interrupted", ResumeAfter = DateTimeOffset.UtcNow.AddSeconds(delay),
+                Error = $"{ex.Message}。已完成的分块已保留，将在后续学校同步时重新确认任务并继续。"
+            });
+            // Network outages, throttling and paused publications are not terminal failures.
+            return;
         }
         catch (Exception ex)
         {
@@ -509,7 +535,7 @@ public sealed class ExamSyncService : BackgroundService
         }
         finally { Volatile.Write(ref _updateDownloadProgress, -1); }
         var message = update.PackageReady
-            ? $"学校更新包 {targetVersion} 已下载并校验：{_store.StagedUpdatePath}。请在 ClassIsland 中导入此包并确认安装。"
+            ? $"学校更新包 {targetVersion} 已下载并校验：{_store.StagedUpdatePath}。等待本机用户确认安装并重启。"
             : $"学校已下发插件更新任务：{targetVersion}。请向管理员获取安装包，在 ClassIsland 插件管理页完成安装。";
         var receipt = await _client.ReportManagementEventAsync(settings, command.Id, "manual_required", message, cancellationToken);
         var receiptError = receipt.IsSuccess ? "" : $"更新任务回执待重试：{receipt.Error}";

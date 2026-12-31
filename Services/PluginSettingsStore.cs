@@ -100,6 +100,48 @@ public sealed class PluginSettingsStore
         return true;
     }
 
+    public bool IsCurrentSchoolOwner(PluginSettings owner)
+    {
+        lock (_gate) return Settings.ServiceMode == "school" && Settings.IsPaired && Settings.BaseUrl == owner.BaseUrl &&
+            Settings.PluginInstanceId == owner.PluginInstanceId && Settings.ClientSecret == owner.ClientSecret;
+    }
+
+    public string UpdateDownloadFolder(string cacheId)
+    {
+        if (!Guid.TryParseExact(cacheId, "N", out _)) throw new InvalidDataException("本地下载标识无效");
+        return Path.Combine(_folder, "Updates", "Downloads", cacheId);
+    }
+
+    public void ClearCompletedDownload(PluginUpdateState update)
+    {
+        if (update.Package is null) return;
+        var folder = UpdateDownloadFolder(update.CacheId);
+        for (var part = 0; part < update.Package.PartsTotal; part++)
+        {
+            File.Delete(Path.Combine(folder, $"{part:D3}.part"));
+            File.Delete(Path.Combine(folder, $"{part:D3}.part.tmp"));
+        }
+        File.Delete(Path.Combine(folder, "Complete.tmp"));
+        Directory.Delete(folder); // Only our known files; never recursively remove a directory.
+    }
+
+    // The queue operation and connection/task check share the settings lock.
+    public void SubmitSchoolUpdate(PluginSettings owner, PluginUpdateState expected, Action submit)
+    {
+        lock (_gate)
+        {
+            if (!IsCurrentSchoolOwner(owner) || Settings.SchoolUpdate is not {} current ||
+                current.CommandId != expected.CommandId || current.TargetVersion != expected.TargetVersion || current.CacheId != expected.CacheId ||
+                current.Package != expected.Package || !current.PackageReady || current.Status != "manual_required" || !expected.PackageReady || expected.Status != "manual_required")
+                throw new InvalidOperationException("连接或更新任务已变化，请重新检查更新任务。");
+            submit();
+            var candidate = Snapshot();
+            candidate.SchoolUpdate = expected with { Status = "queued", UpdatedAt = DateTimeOffset.Now, Error = "" };
+            if (!Commit(candidate)) throw new IOException("安装包已提交宿主，但更新状态未保存：" + SaveError);
+        }
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
     public string StagedUpdatePath => Path.Combine(_folder, "Updates", "SchoolUpdate.cipx");
 
     public string StageUpdatePackage(byte[] bytes)
@@ -114,15 +156,18 @@ public sealed class PluginSettingsStore
         }
     }
 
-    public bool SaveSchoolUpdate(PluginSettings owner, PluginUpdateState update, byte[]? package = null)
+    public bool SaveSchoolUpdate(PluginSettings owner, PluginUpdateState update, byte[]? package = null, string? packagePath = null)
     {
         lock (_gate)
         {
             // A completed request from a former school/identity must not replace a new task or package.
-            if (Settings.ServiceMode != "school" || !Settings.IsPaired || Settings.BaseUrl != owner.BaseUrl ||
-                Settings.PluginInstanceId != owner.PluginInstanceId || Settings.ClientSecret != owner.ClientSecret)
-                return false;
+            if (!IsCurrentSchoolOwner(owner)) return false;
             if (package is not null) StageUpdatePackage(package);
+            if (packagePath is not null)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(StagedUpdatePath)!);
+                File.Move(packagePath, StagedUpdatePath, true);
+            }
             var candidate = Snapshot();
             candidate.SchoolUpdate = update with { UpdatedAt = DateTimeOffset.Now };
             candidate.PendingUpdateVersion = update.Status is "installed" or "cancelled" or "expired" ? "" : update.TargetVersion;

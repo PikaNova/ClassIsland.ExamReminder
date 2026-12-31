@@ -17,6 +17,7 @@ public class Plugin : PluginBase
         services.AddSingleton<MachineFingerprintProvider>();
         services.AddSingleton<DeviceIdentityService>();
         services.AddSingleton<ExamBoardClient>();
+        services.AddSingleton<PluginUpdateInstaller>();
         services.AddSingleton<ExternalUriLauncher>();
         services.AddSingleton<ExamReminderProvider>();
         services.AddSingleton<ReminderSuppressionService>();

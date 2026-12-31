@@ -7,7 +7,7 @@ namespace ClassIsland.ExamReminder.Services;
 
 public sealed class ExamBoardClient : IDisposable
 {
-    public const string ClientVersion = "0.3.4.0";
+    public const string ClientVersion = "0.3.5.0";
     private static string HostVersion => System.Reflection.Assembly.GetEntryAssembly()?.GetName().Version?.ToString() ?? string.Empty;
     private readonly HttpClient _http;
     private readonly HttpClient _onlineHttp;
@@ -132,38 +132,89 @@ public sealed class ExamBoardClient : IDisposable
                 error = error ?? string.Empty,
             }, cancellationToken);
 
-    public async Task<byte[]> DownloadUpdatePackageAsync(PluginSettings settings, PluginManagementCommand command, CancellationToken cancellationToken, Action<int>? reportProgress = null)
+    public async Task ValidateUpdatePackageAsync(PluginSettings settings, PluginUpdateState update, CancellationToken cancellationToken)
     {
-        if (!command.Payload.TryGetValue("releaseId", out var releaseValue) || releaseValue.ValueKind != JsonValueKind.String ||
-            !command.Payload.TryGetValue("partsTotal", out var partsValue) || !partsValue.TryGetInt32(out var total) || total < 1 || total > 40 ||
-            !command.Payload.TryGetValue("bytes", out var bytesValue) || !bytesValue.TryGetInt32(out var size) || size < 22 || size > 20 * 1024 * 1024)
-            throw new InvalidDataException("学校下发的插件包信息无效");
-        using var output = new MemoryStream(size);
-        for (var part = 0; part < total; part++)
+        var package = update.Package ?? throw new InvalidDataException("此任务没有完整版本包信息，请让管理员重新下发。");
+        var result = await PostAsync<PackagePartResponse>(settings.BaseUrl, new
         {
+            action = "plugin-release-package", releaseId = package.ReleaseId, commandId = update.CommandId, checkOnly = true,
+            pluginInstanceId = settings.PluginInstanceId, clientSecret = settings.ClientSecret,
+            identitySchemaVersion = settings.IdentitySchemaVersion, machineFingerprintHash = settings.MachineFingerprintHash
+        }, cancellationToken);
+        if (!result.IsSuccess) throw new PluginUpdateRequestException(result.Error!, result.StatusCode, result.RetryAfter);
+        var release = result.Value?.Release;
+        if (result.Value?.Ok != true || release is null || release.PluginId != "classisland.exam-reminder" ||
+            release.Id != package.ReleaseId || release.Version != update.TargetVersion || release.Bytes != package.Bytes ||
+            release.PartsTotal != package.PartsTotal || !string.Equals(release.Sha256, package.Sha256, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("学校版本包信息已变化，请重新检查更新任务。");
+        if (!Version.TryParse(release.MinHostVersion, out var required) || !Version.TryParse(HostVersion, out var host) || host < required)
+            throw new InvalidDataException($"此版本包需要 ClassIsland {release.MinHostVersion} 或更高版本。");
+        if (!_store.IsCurrentSchoolOwner(settings)) throw new OperationCanceledException("学校连接已变化");
+    }
+
+    public async Task<string> DownloadUpdatePackageAsync(PluginSettings settings, PluginManagementCommand command,
+        PluginUpdateState update, CancellationToken cancellationToken, Action<int>? reportProgress = null)
+    {
+        var package = update.Package ?? throw new InvalidDataException("更新包信息缺失");
+        await ValidateUpdatePackageAsync(settings, update, cancellationToken);
+        var folder = _store.UpdateDownloadFolder(update.CacheId);
+        Directory.CreateDirectory(folder);
+        long received = 0;
+        for (var part = 0; part < package.PartsTotal; part++)
+        {
+            var path = Path.Combine(folder, $"{part:D3}.part");
+            var expected = Math.Min(PluginUpdatePackage.PartBytes, package.Bytes - part * PluginUpdatePackage.PartBytes);
+            if (File.Exists(path) && new FileInfo(path).Length == expected) received += expected;
+        }
+        reportProgress?.Invoke((int)(received * 100 / package.Bytes));
+        for (var part = 0; part < package.PartsTotal; part++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!_store.IsCurrentSchoolOwner(settings)) throw new OperationCanceledException("学校连接已变化");
+            var path = Path.Combine(folder, $"{part:D3}.part");
+            var expected = Math.Min(PluginUpdatePackage.PartBytes, package.Bytes - part * PluginUpdatePackage.PartBytes);
+            if (File.Exists(path) && new FileInfo(path).Length == expected) continue;
             if (part > 0) await Task.Delay(550, cancellationToken);
             var result = await PostAsync<PackagePartResponse>(settings.BaseUrl, new
             {
-                action = "plugin-release-package", releaseId = releaseValue.GetString(), commandId = command.Id, part,
+                action = "plugin-release-package", releaseId = package.ReleaseId, commandId = command.Id, part,
                 pluginInstanceId = settings.PluginInstanceId, clientSecret = settings.ClientSecret,
                 identitySchemaVersion = settings.IdentitySchemaVersion, machineFingerprintHash = settings.MachineFingerprintHash
             }, cancellationToken);
-            if (!result.IsSuccess || result.Value?.Ok != true || result.Value.Part != part)
-                throw new IOException(result.Error ?? "插件包下载失败");
-            if (result.Value.Content.Length > 700000) throw new InvalidDataException("插件包分块过大");
+            if (!result.IsSuccess) throw new PluginUpdateRequestException(result.Error!, result.StatusCode, result.RetryAfter);
+            if (result.Value?.Ok != true || result.Value.Part != part || result.Value.Content.Length > 700000)
+                throw new InvalidDataException("插件包分块信息无效");
             byte[] content;
             try { content = Convert.FromBase64String(result.Value.Content); }
             catch (FormatException ex) { throw new InvalidDataException("插件包分块格式无效", ex); }
-            if (output.Length + content.Length > size) throw new InvalidDataException("插件包长度超过声明大小");
-            output.Write(content);
-            reportProgress?.Invoke((int)(output.Length * 100 / size));
+            if (content.Length != expected) throw new InvalidDataException("插件包分块长度与声明不符");
+            await File.WriteAllBytesAsync(path + ".tmp", content, cancellationToken);
+            File.Move(path + ".tmp", path, true);
+            received += content.Length;
+            reportProgress?.Invoke((int)(received * 100 / package.Bytes));
         }
-        if (output.Length != size) throw new InvalidDataException("插件包下载不完整");
-        var bytes = output.ToArray();
-        if (!command.Payload.TryGetValue("sha256", out var checksum) ||
-            !string.Equals(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)), checksum.GetString(), StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("插件包完整性校验失败，请重新下发");
-        return bytes;
+        var complete = Path.Combine(folder, "Complete.tmp");
+        await using (var output = new FileStream(complete, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            for (var part = 0; part < package.PartsTotal; part++)
+            {
+                await using var input = File.OpenRead(Path.Combine(folder, $"{part:D3}.part"));
+                await input.CopyToAsync(output, cancellationToken);
+            }
+        }
+        await using (var input = File.OpenRead(complete))
+        {
+            var digest = Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(input, cancellationToken));
+            if (input.Length != package.Bytes || !digest.Equals(package.Sha256, StringComparison.OrdinalIgnoreCase))
+            {
+                // No per-part checksums exist in this protocol: discard the suspect parts, never install them.
+                for (var part = 0; part < package.PartsTotal; part++) File.Delete(Path.Combine(folder, $"{part:D3}.part"));
+                throw new InvalidDataException("插件包完整性校验失败，已清除损坏分块，请让管理员重试。");
+            }
+        }
+        // Cached downloads must still respect cancellation, expiry and school publication changes.
+        await ValidateUpdatePackageAsync(settings, update, cancellationToken);
+        return complete;
     }
 
     private sealed class PackagePartResponse
@@ -171,6 +222,18 @@ public sealed class ExamBoardClient : IDisposable
         public bool Ok { get; set; }
         public int Part { get; set; }
         public string Content { get; set; } = string.Empty;
+        public PackageRelease? Release { get; set; }
+    }
+
+    private sealed class PackageRelease
+    {
+        public string Id { get; set; } = "";
+        public string PluginId { get; set; } = "";
+        public string Version { get; set; } = "";
+        public int Bytes { get; set; }
+        public int PartsTotal { get; set; }
+        public string Sha256 { get; set; } = "";
+        public string MinHostVersion { get; set; } = "";
     }
 
     private async Task<ClientResult<T>> PostAsync<T>(string baseUrl, object body, CancellationToken cancellationToken,
@@ -219,6 +282,7 @@ public sealed class ExamBoardClient : IDisposable
 
     private static string? ErrorMessage(string? code, HttpStatusCode status) => code switch
     {
+        "PLUGIN_UPDATE_UNAVAILABLE" => "学校更新任务已暂停、失效或被替代，请检查更新任务",
         "PAIR_EXPIRED" => "网页配对已过期，请重新连接",
         "PAIR_NOT_FOUND" => "网页配对请求无效，请重新连接",
         "PAIR_ALREADY_CONFIRMED" => "配对已在网页确认，正在同步考试",
@@ -284,4 +348,10 @@ public sealed class ExamBoardClient : IDisposable
         public string? Code { get; set; }
         public string? Error { get; set; }
     }
+}
+
+public sealed class PluginUpdateRequestException(string message, int? statusCode, TimeSpan? retryAfter) : IOException(message)
+{
+    public bool CanResume => statusCode is null or 408 or 409 or 429 or >= 500;
+    public TimeSpan? RetryAfter { get; } = retryAfter;
 }
