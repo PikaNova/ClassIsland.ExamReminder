@@ -61,6 +61,7 @@ public sealed class ExamReminderSettingsPage : SettingsPageBase
     private readonly DeviceIdentityService _identityService;
     private readonly PluginUpdateInstaller _updateInstaller;
     private readonly List<Action> _loaders = [];
+    private readonly SettingsManagementBanner _managementBanner = new();
     private readonly ComboBox _serviceMode = new() { Width = 160, ItemsSource = new[] { "学校版", "在线版" } };
     private readonly TextBox _url = new() { Watermark = "http://192.168.1.20:3000 或 https://exam.example.com" };
     private readonly TextBlock _connection = Text("", 14);
@@ -295,7 +296,7 @@ public sealed class ExamReminderSettingsPage : SettingsPageBase
                 })
             }
         }));
-        options.Children.Add(Card("考试期间屏蔽提醒", new StackPanel
+        options.Children.Add(Card("考试期间屏蔽提醒", ManagedRow("suppressedProviders", new StackPanel
         {
             Spacing = 12, Children =
             {
@@ -308,7 +309,7 @@ public sealed class ExamReminderSettingsPage : SettingsPageBase
                     SecondaryButton("清空", () => SetSuppressed([])),
                     SecondaryButton("刷新可选提醒来源", BuildSources))
             }
-        }));
+        })));
         _schoolBoardAutomationCard = Card("看板自动打开与守护", new StackPanel
         {
             Spacing = 12, Children =
@@ -415,12 +416,14 @@ public sealed class ExamReminderSettingsPage : SettingsPageBase
             Margin = new Thickness(24, 12, 24, 20),
             MaxWidth = 1120,
             HorizontalAlignment = HorizontalAlignment.Stretch,
-            RowDefinitions = new("Auto,Auto,*"),
+            RowDefinitions = new("Auto,Auto,Auto,*"),
             Children = { header }
         };
         var grid = (Grid)Content;
         _feedback.Margin = new(0, 4, 0, 10); Grid.SetRow(_feedback, 1); grid.Children.Add(_feedback);
-        Grid.SetRow(tabs, 2); grid.Children.Add(tabs);
+        _managementBanner.Margin = new Thickness(0, 0, 0, 12);
+        Grid.SetRow(_managementBanner, 2); grid.Children.Add(_managementBanner);
+        Grid.SetRow(tabs, 3); grid.Children.Add(tabs);
         _timer.Tick += (_, _) => RefreshStatus();
         AttachedToVisualTree += (_, _) =>
         {
@@ -847,6 +850,7 @@ public sealed class ExamReminderSettingsPage : SettingsPageBase
     private void RefreshStatus()
     {
         var s = _store.Settings;
+        _managementBanner.Refresh(_store);
         var now = _sync.Now;
         _connection.Text = s.IsPaired
             ? $"已连接 · {s.BoundClassTag}" + (!string.IsNullOrEmpty(s.PendingPairToken) && s.ServiceMode == "online" ? " · 等待新配对确认" : "")
@@ -1351,9 +1355,19 @@ public sealed class ExamReminderSettingsPage : SettingsPageBase
 
     private Control ManagedRow(string settingId, Control content)
     {
-        var notice = Text("由学校管理端统一设置", 12);
-        _loaders.Add(() => { var locked = _store.IsManagedLocked(settingId); content.IsEnabled = !locked; notice.IsVisible = locked; });
-        return new StackPanel { Spacing = 4, Children = { content, notice } };
+        var status = new SettingStatusView(settingId);
+        _loaders.Add(() =>
+        {
+            content.IsEnabled = !_store.IsManagedLocked(settingId);
+            status.Refresh(_store.Settings);
+        });
+        var row = new Border
+        {
+            Padding = new Thickness(0, 4, 0, 14), BorderThickness = new Thickness(0, 0, 0, 1),
+            Child = new StackPanel { Spacing = 10, Children = { content, status } }
+        };
+        Themed(row, Border.BorderBrushProperty, CardStrokeBrush);
+        return row;
     }
 
     private void Save(Action action)

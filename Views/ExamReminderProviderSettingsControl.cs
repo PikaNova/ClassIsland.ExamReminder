@@ -21,11 +21,14 @@ public sealed class ExamReminderProviderSettingsControl : NotificationProviderCo
 {
     private readonly PluginSettingsStore _store;
     private readonly Dictionary<ReminderType, CheckBox> _checks = [];
+    private readonly Dictionary<ReminderType, SettingStatusView> _statuses = [];
+    private readonly SettingsManagementBanner _managementBanner = new();
+    private readonly TextBlock _selection = SettingStatusView.Label("", 12);
 
     public ExamReminderProviderSettingsControl(PluginSettingsStore store)
     {
         _store = store;
-        var panel = new StackPanel { Spacing = 10 };
+        var panel = new StackPanel { Spacing = 12 };
         panel.Children.Add(new TextBlock
         {
             Text = "提醒类型",
@@ -39,11 +42,15 @@ public sealed class ExamReminderProviderSettingsControl : NotificationProviderCo
             Opacity = 0.72
         });
 
+        panel.Children.Add(_managementBanner);
+        panel.Children.Add(_selection);
+
         foreach (var item in ExamSchedule.ReminderTypes)
         {
             var check = new CheckBox
             {
-                Margin = new Thickness(0, 4, 0, 0),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
                 Content = new StackPanel
                 {
                     Spacing = 2,
@@ -66,8 +73,18 @@ public sealed class ExamReminderProviderSettingsControl : NotificationProviderCo
                 _store.Update(settings => ExamSchedule.SetReminderTypeEnabled(settings, item.Type, enabled));
                 SetProviderSetting(item.Type, ExamSchedule.IsReminderTypeEnabled(_store.Settings, item.Type));
             };
+            var status = new SettingStatusView(SettingId(item.Type)) { Margin = new Thickness(28, 6, 0, 0) };
+            var row = new Border
+            {
+                Padding = new Thickness(14), CornerRadius = new CornerRadius(10),
+                BorderThickness = new Thickness(1),
+                Child = new StackPanel { Spacing = 4, Children = { check, status } }
+            };
+            SettingStatusView.BindTheme(row, Border.BackgroundProperty, "CardBackgroundFillColorDefaultBrush");
+            SettingStatusView.BindTheme(row, Border.BorderBrushProperty, "CardStrokeColorDefaultBrush");
             _checks[item.Type] = check;
-            panel.Children.Add(check);
+            _statuses[item.Type] = status;
+            panel.Children.Add(row);
         }
 
         panel.Children.Add(new TextBlock
@@ -96,14 +113,28 @@ public sealed class ExamReminderProviderSettingsControl : NotificationProviderCo
 
     private void Refresh()
     {
+        _managementBanner.Refresh(_store);
+        var enabledCount = ExamSchedule.ReminderTypes.Count(item => ExamSchedule.IsReminderTypeEnabled(_store.Settings, item.Type));
+        _selection.Text = $"已开启 {enabledCount} / {_checks.Count} 类提醒 · 学校锁定项仅可查看";
         foreach (var (type, check) in _checks)
         {
             check.IsChecked = ExamSchedule.IsReminderTypeEnabled(_store.Settings, type);
-            var id = type switch { ReminderType.Upcoming => "enableBeforeStartReminder", ReminderType.Start => "enableStartReminder", ReminderType.BeforeEnd => "enableBeforeEndReminder", ReminderType.Ended => "enableExamEndReminder", ReminderType.ScheduleChange => "enableExamChangeReminder", _ => "enableDayBeforeReminder" };
+            var id = SettingId(type);
+            _statuses[type].Refresh(_store.Settings);
             check.IsEnabled = !_store.IsManagedLocked(id);
             ToolTip.SetTip(check, check.IsEnabled ? null : "由学校管理端统一设置");
         }
     }
+
+    private static string SettingId(ReminderType type) => type switch
+    {
+        ReminderType.Upcoming => "enableBeforeStartReminder",
+        ReminderType.Start => "enableStartReminder",
+        ReminderType.BeforeEnd => "enableBeforeEndReminder",
+        ReminderType.Ended => "enableExamEndReminder",
+        ReminderType.ScheduleChange => "enableExamChangeReminder",
+        _ => "enableDayBeforeReminder"
+    };
 
     private void SetProviderSetting(ReminderType type, bool enabled)
     {
