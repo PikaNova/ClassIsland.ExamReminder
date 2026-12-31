@@ -406,7 +406,8 @@ internal static class Program
         using var server = new FakeServer();
         store.Update(s => { s.BaseUrl = server.Url; s.IsPaired = true; s.AutoOpenBoard = false; s.EnableAnnouncements = false; });
         using var client = new ExamBoardClient(store);
-        using var sync = new ExamSyncService(store, client, provider, new ExternalUriLauncher(), suppression);
+        var identityService = new DeviceIdentityService(store, new MachineFingerprintProvider());
+        using var sync = new ExamSyncService(store, client, provider, new ExternalUriLauncher(), suppression, identityService);
         sync.StartAsync(CancellationToken.None).GetAwaiter().GetResult();
         Until(() => store.Settings.LastSyncAt is not null, "initial full sync");
         Check(sync.Exams.Count == 2, "full sync stores entire session schedule");
@@ -441,7 +442,7 @@ internal static class Program
         sync.RequestImmediateSync();
         Until(() => sync.ViewerStatusKnown && !sync.UsingCache, "sync recovers after failure for overview");
         Check(!sync.IsOfflineData && sync.OfflineWarning.Length == 0, "successful sync clears the offline data marker");
-        var page = new ExamReminderSettingsPage(store, client, sync, new ExternalUriLauncher(), suppression, announcements);
+        var page = new ExamReminderSettingsPage(store, client, sync, new ExternalUriLauncher(), suppression, announcements, identityService);
         Capture(page, "overview-light.png", ThemeVariant.Light, 1040, 1100, 0);
         Capture(page, "overview-dark.png", ThemeVariant.Dark, 1040, 1100, 0);
         Capture(page, "overview-narrow-dark.png", ThemeVariant.Dark, 620, 1100, 0);
@@ -451,10 +452,11 @@ internal static class Program
         Capture(page, "announcements-narrow-dark.png", ThemeVariant.Dark, 620, 900, 2);
         announcements.StopAsync(CancellationToken.None).GetAwaiter().GetResult();
         sync.StopAsync(CancellationToken.None).GetAwaiter().GetResult();
-        using var restarted = new ExamSyncService(new PluginSettingsStore(folder), client, provider, new ExternalUriLauncher(), suppression);
+        var restartedStore = new PluginSettingsStore(folder);
+        using var restarted = new ExamSyncService(restartedStore, client, provider, new ExternalUriLauncher(), suppression, new DeviceIdentityService(restartedStore, new MachineFingerprintProvider()));
         Check(restarted.Exams.Count == 2 && restarted.UsingCache, "offline restart restores scoped schedule cache");
         store.Update(s => s.BaseUrl = "http://another-server");
-        using var other = new ExamSyncService(store, client, provider, new ExternalUriLauncher(), suppression);
+        using var other = new ExamSyncService(store, client, provider, new ExternalUriLauncher(), suppression, identityService);
         Check(other.Exams.Count == 0, "another server never receives previous schedule cache");
     }
 
