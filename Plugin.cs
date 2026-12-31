@@ -14,6 +14,8 @@ public class Plugin : PluginBase
     public override void Initialize(HostBuilderContext context, IServiceCollection services)
     {
         services.AddSingleton<PluginSettingsStore>();
+        services.AddSingleton<MachineFingerprintProvider>();
+        services.AddSingleton<DeviceIdentityService>();
         services.AddSingleton<ExamBoardClient>();
         services.AddSingleton<ExternalUriLauncher>();
         services.AddSingleton<ExamReminderProvider>();

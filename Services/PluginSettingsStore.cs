@@ -84,6 +84,8 @@ public sealed class PluginSettingsStore
         if (value.ServiceMode is not ("school" or "online")) value.ServiceMode = "school";
         if (string.IsNullOrWhiteSpace(value.PluginInstanceId)) value.PluginInstanceId = $"classisland-{Guid.NewGuid():N}";
         if (string.IsNullOrWhiteSpace(value.ClientSecret) || value.ClientSecret.Length < 32) value.ClientSecret = PluginSettings.CreateSecret();
+        value.IdentitySchemaVersion = Math.Clamp(value.IdentitySchemaVersion, 1, PluginSettings.CurrentIdentitySchemaVersion);
+        value.IdentityStatus = string.IsNullOrWhiteSpace(value.IdentityStatus) ? "active" : value.IdentityStatus;
         value.BrowserLeadMinutes = Math.Clamp(value.BrowserLeadMinutes, 1, 240);
         value.SyncSeconds = Math.Clamp(value.SyncSeconds, 30, 3600);
         value.FullSyncMinutes = Math.Clamp(value.FullSyncMinutes, 1, 1440);
@@ -103,6 +105,7 @@ public sealed class PluginSettingsStore
         value.SchoolTimeZone = string.IsNullOrWhiteSpace(value.SchoolTimeZone) ? "Asia/Shanghai" : value.SchoolTimeZone;
         value.SuppressedProviders ??= [];
         value.CompletedActions ??= [];
+        value.ManagedLockedSettings ??= [];
         value.ReadAnnouncements ??= [];
         value.OfflineChecksBeforeReopen = Math.Clamp(value.OfflineChecksBeforeReopen, 1, 10);
         value.BrowserCooldownSeconds = Math.Clamp(value.BrowserCooldownSeconds, 30, 3600);

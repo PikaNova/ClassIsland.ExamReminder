@@ -8,6 +8,7 @@ namespace ClassIsland.ExamReminder.Services;
 public sealed class ExamBoardClient : IDisposable
 {
     public const string ClientVersion = "0.3.2.1";
+    private static string HostVersion => System.Reflection.Assembly.GetEntryAssembly()?.GetName().Version?.ToString() ?? string.Empty;
     private readonly HttpClient _http;
     private readonly HttpClient _onlineHttp;
     private readonly PluginSettingsStore _store;
@@ -21,12 +22,13 @@ public sealed class ExamBoardClient : IDisposable
     }
 
     public async Task<ClientResult<PairStartResult>> StartPairingAsync(string baseUrl, string pluginInstanceId, string clientSecret,
-        string pairToken, CancellationToken cancellationToken = default, bool online = false)
+        string pairToken, CancellationToken cancellationToken = default, bool online = false,
+        int identitySchemaVersion = PluginSettings.CurrentIdentitySchemaVersion, string machineFingerprintHash = "")
     {
         if (online)
         {
             var result = await PostAsync<PairStartResponse>(baseUrl,
-                new { action = "plugin-pair-start", pluginInstanceId, clientSecret, pairToken, clientVersion = ClientVersion },
+                new { action = "plugin-pair-start", pluginInstanceId, clientSecret, pairToken, clientVersion = ClientVersion, hostVersion = HostVersion, identitySchemaVersion, machineFingerprintHash },
                 cancellationToken, requireHttps: true, online: true);
             if (!result.IsSuccess || result.Value?.Ok != true || result.Value.PairUrl.Length == 0)
                 return ClientResult<PairStartResult>.Failure(result.Error ?? "在线服务拒绝了配对请求") with
@@ -39,7 +41,7 @@ public sealed class ExamBoardClient : IDisposable
         }
 
         var schoolResult = await PostAsync<SimpleResponse>(baseUrl,
-            new { action = "plugin-pair-start", pluginInstanceId, clientSecret, pairToken, apiVersion = 2, clientVersion = ClientVersion },
+            new { action = "plugin-pair-start", pluginInstanceId, clientSecret, pairToken, apiVersion = 2, clientVersion = ClientVersion, hostVersion = HostVersion, identitySchemaVersion, machineFingerprintHash },
             cancellationToken);
         return schoolResult.IsSuccess && schoolResult.Value?.Ok == true
             ? ClientResult<PairStartResult>.Success(new PairStartResult(ExamBoardUrls.Pairing(baseUrl, pairToken), null))
@@ -50,21 +52,21 @@ public sealed class ExamBoardClient : IDisposable
     public Task<ClientResult<PairStatusResponse>> GetPairStatusAsync(PluginSettings settings, CancellationToken cancellationToken = default) =>
         settings.ServiceMode == "online"
             ? PostAsync<PairStatusResponse>(settings.BaseUrl,
-                new { action = "plugin-pair-status", pluginInstanceId = settings.PluginInstanceId, clientSecret = settings.ClientSecret, pairToken = settings.PendingPairToken },
+                new { action = "plugin-pair-status", pluginInstanceId = settings.PluginInstanceId, clientSecret = settings.ClientSecret, pairToken = settings.PendingPairToken, clientVersion = ClientVersion, hostVersion = HostVersion, identitySchemaVersion = settings.IdentitySchemaVersion, machineFingerprintHash = settings.MachineFingerprintHash },
                 cancellationToken, requireHttps: true, online: true)
             : PostAsync<PairStatusResponse>(settings.BaseUrl,
-                new { action = "plugin-pair-status", pluginInstanceId = settings.PluginInstanceId, clientSecret = settings.ClientSecret, apiVersion = 2, clientVersion = ClientVersion },
+                new { action = "plugin-pair-status", pluginInstanceId = settings.PluginInstanceId, clientSecret = settings.ClientSecret, apiVersion = 2, clientVersion = ClientVersion, hostVersion = HostVersion, identitySchemaVersion = settings.IdentitySchemaVersion, machineFingerprintHash = settings.MachineFingerprintHash },
                 cancellationToken);
 
     public async Task<ClientResult<ExamBoardBootstrapResponse>> GetBootstrapAsync(PluginSettings settings, string? knownVersion = null, CancellationToken cancellationToken = default)
     {
         if (settings.ServiceMode != "online")
             return await PostAsync<ExamBoardBootstrapResponse>(settings.BaseUrl,
-                new { action = "plugin-bootstrap", pluginInstanceId = settings.PluginInstanceId, clientSecret = settings.ClientSecret, apiVersion = 2, clientVersion = ClientVersion, knownVersion, includeCompletedToday = true },
+                new { action = "plugin-bootstrap", pluginInstanceId = settings.PluginInstanceId, clientSecret = settings.ClientSecret, apiVersion = 2, clientVersion = ClientVersion, hostVersion = HostVersion, identitySchemaVersion = settings.IdentitySchemaVersion, machineFingerprintHash = settings.MachineFingerprintHash, knownVersion, includeCompletedToday = true },
                 cancellationToken);
 
         var result = await PostAsync<OnlineExamBootstrapResponse>(settings.BaseUrl,
-            new { action = "plugin-bootstrap", pluginInstanceId = settings.PluginInstanceId, clientSecret = settings.ClientSecret, knownVersion },
+            new { action = "plugin-bootstrap", pluginInstanceId = settings.PluginInstanceId, clientSecret = settings.ClientSecret, clientVersion = ClientVersion, hostVersion = HostVersion, identitySchemaVersion = settings.IdentitySchemaVersion, machineFingerprintHash = settings.MachineFingerprintHash, knownVersion },
             cancellationToken, requireHttps: true, online: true);
         if (!result.IsSuccess || result.Value?.Ok != true)
             return ClientResult<ExamBoardBootstrapResponse>.Failure(result.Error ?? "在线服务拒绝同步") with
@@ -104,6 +106,28 @@ public sealed class ExamBoardClient : IDisposable
             }).ToList() ?? []
         });
     }
+
+    public Task<ClientResult<SimpleResponse>> ReportManagementEventAsync(
+        PluginSettings settings,
+        string commandId,
+        string status,
+        string? error = null,
+        CancellationToken cancellationToken = default) =>
+        PostAsync<SimpleResponse>(settings.BaseUrl,
+            new
+            {
+                action = "plugin-management-event",
+                pluginInstanceId = settings.PluginInstanceId,
+                clientSecret = settings.ClientSecret,
+                apiVersion = 2,
+                clientVersion = ClientVersion,
+                hostVersion = HostVersion,
+                identitySchemaVersion = settings.IdentitySchemaVersion,
+                machineFingerprintHash = settings.MachineFingerprintHash,
+                commandId,
+                status,
+                error = error ?? string.Empty,
+            }, cancellationToken);
 
     private async Task<ClientResult<T>> PostAsync<T>(string baseUrl, object body, CancellationToken cancellationToken,
         bool requireHttps = false, bool online = false)
@@ -164,6 +188,7 @@ public sealed class ExamBoardClient : IDisposable
         "EXAM_ARCHIVED" => "已连接的考试已归档，请重新选择考试",
         "RATE_LIMITED" => "请求过于频繁，请稍后重试",
         "VALIDATION_ERROR" => "在线服务请求格式无效",
+        "PLUGIN_IDENTITY_CONFLICT" => "检测到插件身份来自另一台电脑，已生成新的本机身份",
         _ => null
     };
 
@@ -203,7 +228,7 @@ public sealed class ExamBoardClient : IDisposable
         if (!ReferenceEquals(_http, _onlineHttp)) _onlineHttp.Dispose();
     }
 
-    private sealed class SimpleResponse { public bool Ok { get; set; } }
+    public sealed class SimpleResponse { public bool Ok { get; set; } }
     private sealed class PairStartResponse
     {
         public bool Ok { get; set; }

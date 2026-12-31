@@ -57,6 +57,7 @@ public sealed class ExamReminderSettingsPage : SettingsPageBase
     private readonly ExternalUriLauncher _launcher;
     private readonly ReminderSuppressionService _suppression;
     private readonly AnnouncementService _announcements;
+    private readonly DeviceIdentityService _identityService;
     private readonly List<Action> _loaders = [];
     private readonly ComboBox _serviceMode = new() { Width = 160, ItemsSource = new[] { "学校版", "在线版" } };
     private readonly TextBox _url = new() { Watermark = "http://192.168.1.20:3000 或 https://exam.example.com" };
@@ -118,9 +119,9 @@ public sealed class ExamReminderSettingsPage : SettingsPageBase
     private DateTimeOffset _feedbackExpiresAt = DateTimeOffset.MaxValue;
 
     public ExamReminderSettingsPage(PluginSettingsStore store, ExamBoardClient client, ExamSyncService sync,
-        ExternalUriLauncher launcher, ReminderSuppressionService suppression, AnnouncementService announcements)
+        ExternalUriLauncher launcher, ReminderSuppressionService suppression, AnnouncementService announcements, DeviceIdentityService identityService)
     {
-        _store = store; _client = client; _sync = sync; _launcher = launcher; _suppression = suppression; _announcements = announcements;
+        _store = store; _client = client; _sync = sync; _launcher = launcher; _suppression = suppression; _announcements = announcements; _identityService = identityService;
         EnsureThemeFallbacks();
         StylePrimary(_connect);
         StylePrimary(_markAllRead);
@@ -582,7 +583,14 @@ public sealed class ExamReminderSettingsPage : SettingsPageBase
         {
             var token = PluginSettings.CreateSecret();
             var keepExistingOnlineBinding = online && current.IsPaired && string.Equals(current.BaseUrl, url, StringComparison.OrdinalIgnoreCase);
-            var result = await _client.StartPairingAsync(url, current.PluginInstanceId, current.ClientSecret, token, online: online);
+            var result = await _client.StartPairingAsync(url, current.PluginInstanceId, current.ClientSecret, token,
+                online: online, identitySchemaVersion: current.IdentitySchemaVersion, machineFingerprintHash: current.MachineFingerprintHash);
+            if (result.IsIdentityConflict && _identityService.RotateAfterServerConflict())
+            {
+                current = _store.Settings;
+                result = await _client.StartPairingAsync(url, current.PluginInstanceId, current.ClientSecret, token,
+                    online: online, identitySchemaVersion: current.IdentitySchemaVersion, machineFingerprintHash: current.MachineFingerprintHash);
+            }
             if (!result.IsSuccess || result.Value is null)
             {
                 SetFeedback(result.Error ?? "配对失败", true); return;

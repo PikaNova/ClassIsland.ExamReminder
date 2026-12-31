@@ -4,6 +4,8 @@ namespace ClassIsland.ExamReminder.Models;
 
 public sealed class PluginSettings
 {
+    public const int CurrentIdentitySchemaVersion = 2;
+
     public const string CourseProviderId = "08F0D9C3-C770-4093-A3D0-02F3D90C24BC";
     public const string AfterSchoolProviderId = "8FBC3A26-6D20-44DD-B895-B9411E3DDC51";
     public static readonly string[] DefaultSuppressedProviderIds = [CourseProviderId, AfterSchoolProviderId];
@@ -12,6 +14,11 @@ public sealed class PluginSettings
     public string BaseUrl { get; set; } = string.Empty;
     public string PluginInstanceId { get; set; } = $"classisland-{Guid.NewGuid():N}";
     public string ClientSecret { get; set; } = CreateSecret();
+    public int IdentitySchemaVersion { get; set; } = CurrentIdentitySchemaVersion;
+    public string MachineFingerprintHash { get; set; } = string.Empty;
+    public string IdentityStatus { get; set; } = "active";
+    public DateTimeOffset? LastIdentityVerifiedAt { get; set; }
+    public DateTimeOffset? IdentityRotatedAt { get; set; }
     public string PendingPairToken { get; set; } = string.Empty;
     public DateTimeOffset? PairExpiresAt { get; set; }
     public string BoundDeviceId { get; set; } = string.Empty;
@@ -34,6 +41,8 @@ public sealed class PluginSettings
     public string NextExamName { get; set; } = string.Empty;
     public DateTimeOffset? NextExamStartAt { get; set; }
     public long ServerOffsetMilliseconds { get; set; }
+    public long ManagedSettingsRevision { get; set; }
+    public List<string> ManagedLockedSettings { get; set; } = [];
     public List<string> CompletedActions { get; set; } = [];
 
     public int SyncSeconds { get; set; } = 60;

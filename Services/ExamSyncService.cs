@@ -15,6 +15,7 @@ public sealed class ExamSyncService : BackgroundService
     private readonly ExamReminderProvider _provider;
     private readonly ExternalUriLauncher _launcher;
     private readonly ReminderSuppressionService _suppression;
+    private readonly DeviceIdentityService _identityService;
     private volatile ExamBoardBootstrapResponse? _snapshot;
     private DateTimeOffset _validatedAt = DateTimeOffset.MinValue;
     private DateTimeOffset _lastFullSync = DateTimeOffset.MinValue;
@@ -73,9 +74,9 @@ public sealed class ExamSyncService : BackgroundService
         catch { return value.ToLocalTime().ToString("MM-dd HH:mm"); }
     }
 
-    public ExamSyncService(PluginSettingsStore store, ExamBoardClient client, ExamReminderProvider provider, ExternalUriLauncher launcher, ReminderSuppressionService suppression)
+    public ExamSyncService(PluginSettingsStore store, ExamBoardClient client, ExamReminderProvider provider, ExternalUriLauncher launcher, ReminderSuppressionService suppression, DeviceIdentityService identityService)
     {
-        _store = store; _client = client; _provider = provider; _launcher = launcher; _suppression = suppression;
+        _store = store; _client = client; _provider = provider; _launcher = launcher; _suppression = suppression; _identityService = identityService;
         try
         {
             var cache = store.Read<ExamCache>("Exams.cache.json");
@@ -92,6 +93,7 @@ public sealed class ExamSyncService : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        _identityService.EnsureCurrentIdentity();
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
         try
         {
@@ -160,8 +162,10 @@ public sealed class ExamSyncService : BackgroundService
         // An independent copy prevents pairing edits from changing an in-flight request.
         var current = _store.Settings;
         var settings = new PluginSettings { ServiceMode = current.ServiceMode, BaseUrl = current.BaseUrl, PluginInstanceId = current.PluginInstanceId,
-            ClientSecret = current.ClientSecret, IsPaired = current.IsPaired, PendingPairToken = current.PendingPairToken,
-            PairExpiresAt = current.PairExpiresAt, BoundDeviceId = current.BoundDeviceId, OnlineTimeZoneId = current.OnlineTimeZoneId };
+            ClientSecret = current.ClientSecret, IdentitySchemaVersion = current.IdentitySchemaVersion, MachineFingerprintHash = current.MachineFingerprintHash,
+            IsPaired = current.IsPaired, PendingPairToken = current.PendingPairToken, PairExpiresAt = current.PairExpiresAt,
+            BoundDeviceId = current.BoundDeviceId, OnlineTimeZoneId = current.OnlineTimeZoneId, ManagedSettingsRevision = current.ManagedSettingsRevision,
+            ManagedLockedSettings = [.. current.ManagedLockedSettings] };
         Interlocked.Exchange(ref _nextSyncMs, long.MaxValue);
         LastAttemptAt = DateTimeOffset.Now;
         try
@@ -176,6 +180,11 @@ public sealed class ExamSyncService : BackgroundService
                     Schedule(60); return;
                 }
                 var pair = await _client.GetPairStatusAsync(settings, token);
+                if (pair.IsIdentityConflict)
+                {
+                    _identityService.RotateAfterServerConflict();
+                    return;
+                }
                 if (generation != Interlocked.Read(ref _generation)) return;
                 if (!pair.IsSuccess || pair.Value?.Ok != true)
                 {
@@ -227,6 +236,11 @@ public sealed class ExamSyncService : BackgroundService
             var started = Stopwatch.GetTimestamp();
             var result = await _client.GetBootstrapAsync(settings, full ? null : _snapshot?.Version, token);
             LastRequestMilliseconds = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            if (result.IsIdentityConflict)
+            {
+                _identityService.RotateAfterServerConflict();
+                return;
+            }
             if (generation != Interlocked.Read(ref _generation)) return;
             if (!result.IsSuccess || result.Value?.Ok != true)
             {
@@ -260,6 +274,7 @@ public sealed class ExamSyncService : BackgroundService
                 return;
             }
             var data = result.Value;
+            await ApplyManagementAsync(data, settings, token);
             if (data.ApiVersion > 2) { Failure("考试看板 API 版本过新，请更新插件", TimeSpan.FromMinutes(10)); return; }
             if (data.ServerTime.Year < 2020 || data.ServerTime.Year > 2200 || (data.Changed && (data.Exams is null || data.Exams.Any(x =>
                 string.IsNullOrWhiteSpace(x.Id) || string.IsNullOrWhiteSpace(x.Name) || x.StartAt.Year < 2020 || x.EndAt <= x.StartAt))))
@@ -352,6 +367,56 @@ public sealed class ExamSyncService : BackgroundService
             if (generation != Interlocked.Read(ref _generation)) RequestImmediateSync(true);
             else if (requestVersion != Interlocked.Read(ref _syncRequestVersion)) Interlocked.Exchange(ref _nextSyncMs, 0);
         }
+    }
+
+    private async Task ApplyManagementAsync(ExamBoardBootstrapResponse snapshot, PluginSettings settings, CancellationToken cancellationToken)
+    {
+        var management = snapshot.Management;
+        if (management is null) return;
+
+        if (management.SettingsRevision > settings.ManagedSettingsRevision)
+        {
+            _store.Update(value =>
+            {
+                ApplyBoolean(value, management.Settings, "autoOpenBoard", static (target, setting) => target.AutoOpenBoard = setting);
+                ApplyBoolean(value, management.Settings, "enableExamGuard", static (target, setting) => target.EnableExamGuard = setting);
+                ApplyBoolean(value, management.Settings, "enableFifteenMinuteReminder", static (target, setting) => target.EnableFifteenMinuteReminder = setting);
+                ApplyBoolean(value, management.Settings, "enableFiveMinuteReminder", static (target, setting) => target.EnableFiveMinuteReminder = setting);
+                ApplyBoolean(value, management.Settings, "enableBeforeStartReminder", static (target, setting) => target.EnableBeforeStartReminder = setting);
+                ApplyBoolean(value, management.Settings, "enableStartReminder", static (target, setting) => target.EnableStartReminder = setting);
+                if (management.Settings.TryGetValue("browserLeadMinutes", out var lead) && lead.TryGetInt32(out var minutes))
+                    value.BrowserLeadMinutes = Math.Clamp(minutes, 1, 240);
+                value.ManagedSettingsRevision = management.SettingsRevision;
+                value.ManagedLockedSettings = management.LockedSettings.Distinct(StringComparer.Ordinal).ToList();
+            });
+        }
+        else if (!settings.ManagedLockedSettings.SequenceEqual(management.LockedSettings, StringComparer.Ordinal))
+        {
+            _store.Update(value => value.ManagedLockedSettings = management.LockedSettings.Distinct(StringComparer.Ordinal).ToList());
+        }
+
+        var command = management.Command;
+        if (command is null) return;
+        if (string.Equals(command.Action, "plugin.install-update", StringComparison.Ordinal))
+        {
+            var targetVersion = management.DesiredVersion;
+            var message = string.IsNullOrWhiteSpace(targetVersion)
+                ? "学校已下发插件更新任务，请在 ClassIsland 插件管理页完成安装"
+                : $"学校已下发插件更新任务：{targetVersion}。请在 ClassIsland 插件管理页完成安装";
+            _store.Update(value => value.LastStatus = message);
+            try { await _client.ReportManagementEventAsync(settings, command.Id, "manual_required", message, cancellationToken); }
+            catch { }
+            return;
+        }
+
+        try { await _client.ReportManagementEventAsync(settings, command.Id, "failed", $"不支持的插件管理命令：{command.Action}", cancellationToken); }
+        catch { }
+    }
+
+    private static void ApplyBoolean(PluginSettings settings, IReadOnlyDictionary<string, System.Text.Json.JsonElement> values, string key, Action<PluginSettings, bool> apply)
+    {
+        if (values.TryGetValue(key, out var value) && value.ValueKind is System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False)
+            apply(settings, value.GetBoolean());
     }
 
     private void Failure(string error, TimeSpan? retryAfter = null)

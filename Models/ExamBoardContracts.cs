@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace ClassIsland.ExamReminder.Models;
@@ -72,6 +73,45 @@ public sealed class ExamBoardBinding
     public string ClassTag { get; set; } = string.Empty;
 }
 
+public sealed class PluginManagementCommand
+{
+    [JsonPropertyName("id")]
+    public string Id { get; set; } = string.Empty;
+
+    [JsonPropertyName("action")]
+    public string Action { get; set; } = string.Empty;
+
+    [JsonPropertyName("payload")]
+    public Dictionary<string, JsonElement> Payload { get; set; } = [];
+
+    [JsonPropertyName("status")]
+    public string Status { get; set; } = string.Empty;
+}
+
+public sealed class PluginManagementResponse
+{
+    [JsonPropertyName("settingsRevision")]
+    public long SettingsRevision { get; set; }
+
+    [JsonPropertyName("settings")]
+    public Dictionary<string, JsonElement> Settings { get; set; } = [];
+
+    [JsonPropertyName("lockedSettings")]
+    public List<string> LockedSettings { get; set; } = [];
+
+    [JsonPropertyName("desiredVersion")]
+    public string DesiredVersion { get; set; } = string.Empty;
+
+    [JsonPropertyName("updateStatus")]
+    public string UpdateStatus { get; set; } = string.Empty;
+
+    [JsonPropertyName("updateError")]
+    public string UpdateError { get; set; } = string.Empty;
+
+    [JsonPropertyName("command")]
+    public PluginManagementCommand? Command { get; set; }
+}
+
 public sealed class ExamBoardBootstrapResponse
 {
     public string Version { get; set; } = string.Empty;
@@ -105,6 +145,9 @@ public sealed class ExamBoardBootstrapResponse
 
     [JsonPropertyName("updatedAt")]
     public long UpdatedAt { get; set; }
+
+    [JsonPropertyName("management")]
+    public PluginManagementResponse? Management { get; set; }
 
     [JsonPropertyName("timeZoneId")]
     public string TimeZoneId { get; set; } = string.Empty;
@@ -205,6 +248,7 @@ public sealed record ClientResult<T>(T? Value, string? Error)
     public TimeSpan? RetryAfter { get; init; }
     public string? ErrorCode { get; init; }
     public bool IsSuccess => Value is not null && Error is null;
+    public bool IsIdentityConflict => string.Equals(ErrorCode, "PLUGIN_IDENTITY_CONFLICT", StringComparison.Ordinal);
 
     public static ClientResult<T> Success(T value) => new(value, null);
 
