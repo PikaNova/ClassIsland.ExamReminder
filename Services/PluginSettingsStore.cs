@@ -37,7 +37,7 @@ public sealed class PluginSettingsStore
             if (candidate.BaseUrl != Settings.BaseUrl || candidate.ServiceMode != Settings.ServiceMode || candidate.PluginInstanceId != Settings.PluginInstanceId)
             {
                 foreach (var (id, original) in Settings.ManagedLocalSettings) ManagedSettingsSchema.Set(candidate, id, original);
-                candidate.ManagedLocalSettings = []; candidate.ManagedLockedSettings = []; candidate.ManagedSettingsRevision = 0; candidate.PendingUpdateVersion = "";
+                candidate.ManagedLocalSettings = []; candidate.ManagedLockedSettings = []; candidate.ManagedSettingsRevision = 0; candidate.PendingUpdateVersion = ""; candidate.SchoolUpdate = null;
             }
             else
             {
@@ -48,6 +48,11 @@ public sealed class PluginSettingsStore
                 foreach (var id in Settings.ManagedLocalSettings.Keys)
                     if (!Settings.ManagedLockedSettings.Contains(id) && JsonSerializer.Serialize(ManagedSettingsSchema.Property(id).GetValue(candidate)) != oldValues[id].GetRawText())
                         candidate.ManagedLocalSettings[id] = JsonSerializer.SerializeToElement(ManagedSettingsSchema.Property(id).GetValue(candidate));
+            }
+            if ((Settings.IsPaired && !candidate.IsPaired) || candidate.ClientSecret != Settings.ClientSecret)
+            {
+                candidate.SchoolUpdate = null;
+                candidate.PendingUpdateVersion = "";
             }
             Normalize(candidate);
             Commit(candidate);
@@ -107,6 +112,24 @@ public sealed class PluginSettingsStore
             File.Move(temporary, StagedUpdatePath, true);
             return StagedUpdatePath;
         }
+    }
+
+    public bool SaveSchoolUpdate(PluginSettings owner, PluginUpdateState update, byte[]? package = null)
+    {
+        lock (_gate)
+        {
+            // A completed request from a former school/identity must not replace a new task or package.
+            if (Settings.ServiceMode != "school" || !Settings.IsPaired || Settings.BaseUrl != owner.BaseUrl ||
+                Settings.PluginInstanceId != owner.PluginInstanceId || Settings.ClientSecret != owner.ClientSecret)
+                return false;
+            if (package is not null) StageUpdatePackage(package);
+            var candidate = Snapshot();
+            candidate.SchoolUpdate = update with { UpdatedAt = DateTimeOffset.Now };
+            candidate.PendingUpdateVersion = update.Status is "installed" or "cancelled" or "expired" ? "" : update.TargetVersion;
+            if (!Commit(candidate)) throw new IOException(SaveError);
+        }
+        Changed?.Invoke(this, EventArgs.Empty);
+        return true;
     }
 
     public bool HasCompletedAction(string key)

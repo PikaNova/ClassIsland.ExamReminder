@@ -91,6 +91,18 @@ public sealed class ExamReminderSettingsPage : SettingsPageBase
     private readonly TextBlock _suppressionStatus = Text("", 13);
     private readonly TextBlock _sourceSummary = Text("", 13);
     private readonly TextBlock _diagnostics = Text("", 12);
+    private readonly StatusChip _updateChip = new("暂无任务", ChipTone.Neutral);
+    private readonly TextBlock _updateTarget = Text("—", 17, true);
+    private readonly TextBlock _updateSummary = Text("学校下发插件更新后，下载和安装状态会显示在这里。", 13);
+    private readonly TextBlock _updateError = Text("", 13);
+    private readonly TextBlock _updateTime = Text("", 12);
+    private readonly TextBox _updatePackagePath = new() { IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontSize = 12 };
+    private readonly ProgressBar _updateProgress = new() { Minimum = 0, Maximum = 100, Height = 5, IsVisible = false };
+    private readonly Button _copyUpdatePath = new() { Content = "复制安装包路径" };
+    private readonly Button _checkUpdateTask = new() { Content = "检查更新任务" };
+    private readonly Expander _updateGuide = new() { Header = "如何安装更新" };
+    private Border? _updateCard;
+    private string _updateGuideKey = "";
     private readonly TextBlock _todayHint = Text("", 13);
     private readonly TextBlock _speechStatus = Text("", 13);
     private readonly StatusChip _speechChip = new("未检查", ChipTone.Neutral);
@@ -188,7 +200,8 @@ public sealed class ExamReminderSettingsPage : SettingsPageBase
         metrics.Children.Add(syncCard);
 
         _connectionCard = BuildConnectionCard();
-        var overview = new StackPanel { Spacing = 16, Children = { dashboard, metrics, _connectionCard } };
+        _updateCard = BuildUpdateCard();
+        var overview = new StackPanel { Spacing = 16, Children = { dashboard, metrics, _updateCard, _connectionCard } };
         void LayoutOverview(double width)
         {
             var narrow = width > 0 && width < 760;
@@ -442,6 +455,116 @@ public sealed class ExamReminderSettingsPage : SettingsPageBase
             Spacing = 10,
             Children = { header, _nextTitle, chips, countdown, _nextDetail }
         });
+    }
+
+    private Border BuildUpdateCard()
+    {
+        StylePrimary(_copyUpdatePath);
+        StyleSecondary(_checkUpdateTask);
+        _copyUpdatePath.Click += async (_, _) => await CopyUpdatePathAsync();
+        _checkUpdateTask.Click += (_, _) =>
+        {
+            _sync.RequestImmediateSync();
+            SetFeedback("已请求检查学校更新任务；失败任务需要管理员先在插件中心重试。");
+        };
+        Themed(_updateError, TextBlock.ForegroundProperty, CriticalBrush);
+        var versions = new Grid { ColumnDefinitions = new("*,*"), ColumnSpacing = 16 };
+        AddMetric(versions, 0, 0, "当前运行版本", Text(ExamBoardClient.ClientVersion, 17, true));
+        AddMetric(versions, 0, 1, "学校目标版本", _updateTarget);
+        _updateGuide.Content = new StackPanel
+        {
+            Spacing = 8,
+            Children =
+            {
+                Text("1. 等待状态变为“待手动安装”，复制下方安装包完整路径。若学校只下发了版本号，请先向管理员获取 .cipx 文件。", 13),
+                Text("2. 打开 ClassIsland 的插件管理页，导入此 .cipx 文件；文件选择窗口中可粘贴完整路径。确认插件名称及版本后安装。", 13),
+                Text("3. 按 ClassIsland 提示重启。回到此页核对“当前运行版本”，联网后学校管理端会确认安装结果。", 13),
+                Text("回滚也使用上述安装流程。下载完成不会自动安装或重启 ClassIsland。", 12)
+            }
+        };
+        return Card("插件更新", new StackPanel
+        {
+            Spacing = 12,
+            Children = { versions, _updateChip, _updateSummary, _updateProgress, _updateError,
+                _updatePackagePath, Buttons(_copyUpdatePath, _checkUpdateTask), _updateTime, _updateGuide }
+        });
+    }
+
+    private void RefreshUpdateStatus(PluginSettings settings)
+    {
+        if (_updateCard is not null) _updateCard.IsVisible = settings.ServiceMode == "school";
+        var update = settings.SchoolUpdate;
+        var status = update?.Status ?? "";
+        var available = update?.PackageReady == true && File.Exists(_store.StagedUpdatePath);
+        _updateTarget.Text = update?.TargetVersion ?? "—";
+        _updateChip.Text = status switch
+        {
+            "pending" => "等待领取",
+            "downloading" => "下载与校验中",
+            "manual_required" => available ? "待手动安装" : update?.PackageReady == true ? "安装包已不在原位置" : "需获取安装包",
+            "installed" => "版本已匹配",
+            "failed" => "更新失败",
+            "interrupted" => "下载中断",
+            "cancelled" => "任务已撤销",
+            "expired" => "任务已过期",
+            _ => "暂无任务"
+        };
+        _updateChip.SetTone(status switch
+        {
+            "installed" => ChipTone.Success,
+            "failed" => ChipTone.Critical,
+            "manual_required" or "interrupted" or "expired" => ChipTone.Caution,
+            "pending" or "downloading" => ChipTone.Accent,
+            _ => ChipTone.Neutral
+        });
+        _updateSummary.Text = status switch
+        {
+            "pending" => "学校已设置目标版本，等待领取更新任务。",
+            "downloading" => $"正在下载学校插件包（{Math.Max(0, _sync.UpdateDownloadProgress)}%），完成后校验完整性。",
+            "manual_required" => available ? "安装包已下载并通过完整性校验。请在 ClassIsland 中导入并确认安装。" :
+                update?.PackageReady == true ? "原位置没有找到安装包。如果尚未安装，请让管理员重试更新任务；若已移动，请使用移动后的文件。" :
+                "此任务未附带可下载的插件包。请向学校管理员获取对应版本的 .cipx 文件。",
+            "installed" => "当前运行版本与学校目标一致。学校管理端将在联网心跳后确认安装结果。",
+            "failed" => "请让管理员查看失败原因并在插件中心重试，再检查更新任务。",
+            "interrupted" => "上次下载未完成，联网后检查更新任务。下载将重新开始，不会自动安装。",
+            "cancelled" or "expired" => "此任务不再提供安装操作，请等待学校下发新的更新任务。",
+            _ => settings.IsPaired ? "学校下发插件更新后，下载和安装状态会显示在这里。" : "连接学校并完成班级配对后，可领取管理员下发的插件更新。"
+        };
+        _updateProgress.IsVisible = status == "downloading";
+        _updateProgress.Value = Math.Max(0, _sync.UpdateDownloadProgress);
+        _updateError.Text = update?.Error ?? "";
+        _updateError.IsVisible = _updateError.Text.Length > 0;
+        _updatePackagePath.Text = update?.PackageReady == true ? _store.StagedUpdatePath : "";
+        _updatePackagePath.IsVisible = update?.PackageReady == true;
+        _copyUpdatePath.IsEnabled = status == "manual_required" && available;
+        _checkUpdateTask.IsEnabled = settings.ServiceMode == "school" && settings.IsPaired && status != "downloading";
+        _updateTime.Text = update?.UpdatedAt is {} time ? $"最近更新：{time.ToLocalTime():MM-dd HH:mm:ss}" : "";
+        _updateTime.IsVisible = update?.UpdatedAt is not null;
+        var guideKey = $"{update?.CommandId}|{update?.TargetVersion}|{status}";
+        if (guideKey != _updateGuideKey)
+        {
+            if (status == "manual_required") _updateGuide.IsExpanded = true;
+            _updateGuideKey = guideKey;
+        }
+    }
+
+    private async Task CopyUpdatePathAsync()
+    {
+        var update = _store.Settings.SchoolUpdate;
+        if (update is not { Status: "manual_required", PackageReady: true } || !File.Exists(_store.StagedUpdatePath))
+        {
+            SetFeedback("当前没有可复制的待安装插件包，请检查更新任务。", true);
+            RefreshStatus();
+            return;
+        }
+        var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+        if (clipboard is null) { SetFeedback("无法访问剪贴板，可在安装包路径框中手动选择并复制。", true); return; }
+        try
+        {
+            await clipboard.SetTextAsync(_store.StagedUpdatePath);
+            SetFeedback("安装包路径已复制。请在 ClassIsland 插件管理页导入，确认安装后重启。");
+        }
+        catch (Exception ex) { SetFeedback("路径复制失败，可手动复制路径：" + ex.Message, true); }
     }
 
     private Control BuildSyncMetrics()
@@ -759,6 +882,7 @@ public sealed class ExamReminderSettingsPage : SettingsPageBase
             if (!_disconnect.IsVisible || (_disconnectArmed && DateTimeOffset.Now >= _disconnectExpiresAt)) ResetDisconnectButton();
         }
 
+        RefreshUpdateStatus(s);
         RenderToday(now);
         _suppressionStatus.Text = _suppression.Status;
         _speechStatus.Text = SpeechStatusText(s.EnableSpeech);
@@ -874,6 +998,7 @@ public sealed class ExamReminderSettingsPage : SettingsPageBase
             $"数据状态：{(_sync.IsOfflineData ? _sync.OfflineWarning : "在线/最新")}",
             $"{(s.ServiceMode == "online" ? "在线授权" : "看板")}：{(s.ServiceMode == "online" ? (s.IsPaired ? "已连接" : "未连接") : _sync.ViewerStatusKnown ? (s.ViewerOnline ? "在线" : "离线") : "未知")} · 使用缓存：{(_sync.UsingCache ? "是" : "否")}",
             $"状态：{s.LastStatus}",
+            s.SchoolUpdate is {} update ? $"插件更新：{update.Status} · 目标 {update.TargetVersion} · {update.Error}" : "插件更新：暂无任务",
             $"提醒屏蔽：{_suppression.Status} · 已选 {s.SuppressedProviders.Count} 项",
             $"作者公告：{_announcements.Status} · 最近成功 {Time(_announcements.LastCheckedAt)}",
             _announcements.LastErrorDetail.Length > 0 ? $"公告错误：{_announcements.LastErrorDetail}" : "",

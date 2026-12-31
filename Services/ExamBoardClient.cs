@@ -7,7 +7,7 @@ namespace ClassIsland.ExamReminder.Services;
 
 public sealed class ExamBoardClient : IDisposable
 {
-    public const string ClientVersion = "0.3.3.0";
+    public const string ClientVersion = "0.3.4.0";
     private static string HostVersion => System.Reflection.Assembly.GetEntryAssembly()?.GetName().Version?.ToString() ?? string.Empty;
     private readonly HttpClient _http;
     private readonly HttpClient _onlineHttp;
@@ -132,7 +132,7 @@ public sealed class ExamBoardClient : IDisposable
                 error = error ?? string.Empty,
             }, cancellationToken);
 
-    public async Task<byte[]> DownloadUpdatePackageAsync(PluginSettings settings, PluginManagementCommand command, CancellationToken cancellationToken)
+    public async Task<byte[]> DownloadUpdatePackageAsync(PluginSettings settings, PluginManagementCommand command, CancellationToken cancellationToken, Action<int>? reportProgress = null)
     {
         if (!command.Payload.TryGetValue("releaseId", out var releaseValue) || releaseValue.ValueKind != JsonValueKind.String ||
             !command.Payload.TryGetValue("partsTotal", out var partsValue) || !partsValue.TryGetInt32(out var total) || total < 1 || total > 40 ||
@@ -156,6 +156,7 @@ public sealed class ExamBoardClient : IDisposable
             catch (FormatException ex) { throw new InvalidDataException("插件包分块格式无效", ex); }
             if (output.Length + content.Length > size) throw new InvalidDataException("插件包长度超过声明大小");
             output.Write(content);
+            reportProgress?.Invoke((int)(output.Length * 100 / size));
         }
         if (output.Length != size) throw new InvalidDataException("插件包下载不完整");
         var bytes = output.ToArray();

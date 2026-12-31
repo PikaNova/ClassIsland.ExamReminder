@@ -25,6 +25,8 @@ public sealed class ExamSyncService : BackgroundService
     private long _syncRequestVersion;
     private long _nextSyncMs;
     private Task? _networkTask;
+    private int _updateDownloadProgress = -1;
+    public int UpdateDownloadProgress => Volatile.Read(ref _updateDownloadProgress);
     private int _failures;
     private int _offlineChecks;
     private int _reopens;
@@ -89,6 +91,7 @@ public sealed class ExamSyncService : BackgroundService
             }
         }
         catch { RuntimeError = "考试缓存不可用，等待联网同步"; }
+        RestoreUpdateState();
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -375,6 +378,7 @@ public sealed class ExamSyncService : BackgroundService
     {
         var management = snapshot.Management;
         if (management is null) return;
+        ReconcileUpdateState(settings, management);
         if (management.Command is { Action: "plugin.repair-identity" } repair)
         {
             // Persist the replacement first; acknowledge using the old credentials only afterward.
@@ -407,35 +411,112 @@ public sealed class ExamSyncService : BackgroundService
         }
         if (string.Equals(command.Action, "plugin.install-update", StringComparison.Ordinal))
         {
-            var targetVersion = command.Payload.TryGetValue("targetVersion", out var target) ? target.GetString() ?? management.DesiredVersion : management.DesiredVersion;
-            try
-            {
-                var message = $"学校已下发插件更新任务：{targetVersion}。请在 ClassIsland 插件管理页完成安装";
-                if (command.Payload.ContainsKey("releaseId"))
-                {
-                    await _client.ReportManagementEventAsync(settings, command.Id, "running", null, cancellationToken);
-                    var bytes = await _client.DownloadUpdatePackageAsync(settings, command, cancellationToken);
-                    var current = _store.Snapshot();
-                    if (current.BaseUrl != settings.BaseUrl || current.PluginInstanceId != settings.PluginInstanceId) return;
-                    var path = _store.StageUpdatePackage(bytes);
-                    _store.Update(value => value.PendingUpdateVersion = targetVersion);
-                    message = $"学校更新包 {targetVersion} 已下载并校验：{path}。请在 ClassIsland 中导入此包并确认安装。";
-                }
-                _store.Update(value => value.LastStatus = message);
-                var receipt = await _client.ReportManagementEventAsync(settings, command.Id, "manual_required", message, cancellationToken);
-                if (!receipt.IsSuccess) RuntimeError = $"更新任务回执待重试：{receipt.Error}";
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-            catch (Exception ex)
-            {
-                RuntimeError = $"插件更新包未就绪：{ex.Message}";
-                await _client.ReportManagementEventAsync(settings, command.Id, "failed", RuntimeError, cancellationToken);
-            }
+            await ReceiveUpdateAsync(settings, management, command, cancellationToken);
             return;
         }
 
         try { await _client.ReportManagementEventAsync(settings, command.Id, "failed", $"不支持的插件管理命令：{command.Action}", cancellationToken); }
         catch { }
+    }
+
+    private void RestoreUpdateState()
+    {
+        var settings = _store.Snapshot();
+        if (settings.ServiceMode != "school" || !settings.IsPaired) return;
+        var previous = settings.SchoolUpdate;
+        var update = previous;
+        if (update is null && settings.PendingUpdateVersion.Length > 0)
+            update = new PluginUpdateState { TargetVersion = settings.PendingUpdateVersion, Status = "manual_required", PackageReady = File.Exists(_store.StagedUpdatePath) };
+        if (update is null) return;
+        if (update.TargetVersion == ExamBoardClient.ClientVersion)
+            update = update with { Status = "installed", PackageReady = false, Error = "" };
+        else if (update.Status == "downloading")
+            update = update with { Status = "interrupted", PackageReady = false, Error = "上次下载未完成，请联网检查更新任务；未保存的分块将重新下载。" };
+        if (update == previous) return;
+        try { _store.SaveSchoolUpdate(settings, update); }
+        catch (IOException ex) { RuntimeError = $"更新状态未保存：{ex.Message}"; }
+    }
+
+    private void ReconcileUpdateState(PluginSettings settings, PluginManagementResponse management)
+    {
+        var previous = _store.Settings.SchoolUpdate;
+        if (management.DesiredVersion.Length == 0)
+        {
+            if (previous is not null && previous.Status is not ("installed" or "cancelled"))
+                _store.SaveSchoolUpdate(settings, previous with { Status = "cancelled", PackageReady = false, Error = "学校已撤销更新目标。" });
+            return;
+        }
+        var update = previous is {} existing && existing.TargetVersion == management.DesiredVersion
+            ? existing : new PluginUpdateState { TargetVersion = management.DesiredVersion };
+        if (management.DesiredVersion == ExamBoardClient.ClientVersion)
+            update = update with { Status = "installed", PackageReady = false, Error = "" };
+        else if (management.UpdateStatus is "cancelled" or "expired" or "failed")
+            update = update with { Status = management.UpdateStatus, PackageReady = false, Error = management.UpdateError };
+        else if (management.UpdateStatus == "manual_required" && update.Status == "manual_required")
+            update = update with { Error = "" };
+        else if (management.UpdateStatus is ("pending" or "claimed" or "running") && update.Status is ("failed" or "expired" or "cancelled"))
+            update = update with { Status = "pending", Error = "" };
+        if (update != previous) _store.SaveSchoolUpdate(settings, update);
+    }
+
+    private async Task ReceiveUpdateAsync(PluginSettings settings, PluginManagementResponse management, PluginManagementCommand command, CancellationToken cancellationToken)
+    {
+        var targetVersion = command.Payload.TryGetValue("targetVersion", out var target)
+            ? target.GetString() ?? management.DesiredVersion : management.DesiredVersion;
+        var update = new PluginUpdateState { CommandId = command.Id, TargetVersion = targetVersion };
+        if (targetVersion == ExamBoardClient.ClientVersion)
+        {
+            if (!_store.SaveSchoolUpdate(settings, update with { Status = "installed" })) return;
+            var installed = await _client.ReportManagementEventAsync(settings, command.Id, "succeeded", null, cancellationToken);
+            if (!installed.IsSuccess) RuntimeError = $"版本已匹配，回执待重试：{installed.Error}";
+            return;
+        }
+        try
+        {
+            if (command.Payload.ContainsKey("releaseId"))
+            {
+                var staged = _store.Settings.SchoolUpdate;
+                if (staged?.CommandId == command.Id && staged.TargetVersion == targetVersion && staged.PackageReady && File.Exists(_store.StagedUpdatePath))
+                    update = staged;
+                else
+                {
+                    if (!_store.SaveSchoolUpdate(settings, update with { Status = "downloading" })) return;
+                    Volatile.Write(ref _updateDownloadProgress, 0);
+                    await _client.ReportManagementEventAsync(settings, command.Id, "running", null, cancellationToken);
+                    var bytes = await _client.DownloadUpdatePackageAsync(settings, command, cancellationToken,
+                        value => Volatile.Write(ref _updateDownloadProgress, value));
+                    update = update with { Status = "manual_required", PackageReady = true };
+                    if (!_store.SaveSchoolUpdate(settings, update, bytes)) return;
+                }
+            }
+            else
+            {
+                update = update with { Status = "manual_required" };
+                if (!_store.SaveSchoolUpdate(settings, update)) return;
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            _store.SaveSchoolUpdate(settings, update with { Status = "interrupted", PackageReady = false, Error = "下载已中断，下次联网后重新检查更新任务。" });
+            throw;
+        }
+        catch (Exception ex)
+        {
+            RuntimeError = $"插件更新包未就绪：{ex.Message}";
+            if (_store.SaveSchoolUpdate(settings, update with { Status = "failed", PackageReady = false, Error = RuntimeError }))
+                await _client.ReportManagementEventAsync(settings, command.Id, "failed", RuntimeError, cancellationToken);
+            return;
+        }
+        finally { Volatile.Write(ref _updateDownloadProgress, -1); }
+        var message = update.PackageReady
+            ? $"学校更新包 {targetVersion} 已下载并校验：{_store.StagedUpdatePath}。请在 ClassIsland 中导入此包并确认安装。"
+            : $"学校已下发插件更新任务：{targetVersion}。请向管理员获取安装包，在 ClassIsland 插件管理页完成安装。";
+        var receipt = await _client.ReportManagementEventAsync(settings, command.Id, "manual_required", message, cancellationToken);
+        var receiptError = receipt.IsSuccess ? "" : $"更新任务回执待重试：{receipt.Error}";
+        var latest = _store.Settings.SchoolUpdate;
+        if (latest?.CommandId == command.Id && latest.Error != receiptError)
+            _store.SaveSchoolUpdate(settings, latest with { Error = receiptError });
+        if (!receipt.IsSuccess) RuntimeError = receiptError;
     }
 
     private void Failure(string error, TimeSpan? retryAfter = null)

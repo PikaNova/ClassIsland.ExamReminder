@@ -42,6 +42,7 @@ public sealed class PluginSettings
     public DateTimeOffset? NextExamStartAt { get; set; }
     public long ServerOffsetMilliseconds { get; set; }
     public string PendingUpdateVersion { get; set; } = string.Empty;
+    public PluginUpdateState? SchoolUpdate { get; set; }
     public long ManagedSettingsRevision { get; set; }
     public Dictionary<string, System.Text.Json.JsonElement> ManagedLocalSettings { get; set; } = [];
     public List<string> ManagedLockedSettings { get; set; } = [];
