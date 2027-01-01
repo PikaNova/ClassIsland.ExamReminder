@@ -162,9 +162,9 @@ public sealed class ExamReminderSettingsPage : SettingsPageBase
             _expandedAnnouncements.Clear();
             RenderAnnouncements(true);
         };
-        var header = new Grid { ColumnDefinitions = new("*,Auto"), Margin = new(0, 0, 0, 4) };
-        header.Children.Add(new StackPanel { Spacing = 4, Children = { Text("考试提醒", 28, true), Text("连接考试看板，让提醒跟随考试安排。", 13) } });
-        var version = Text("v" + ExamBoardClient.ClientVersion, 12);
+        var header = new Grid { ColumnDefinitions = new("*,Auto"), Margin = new(0, 0, 0, 2), MinHeight = 0 };
+        header.Children.Add(new StackPanel { Spacing = 4, Children = { Text("考试提醒", 22, true), Text("连接考试看板，让提醒跟随考试安排。", 12) } });
+        var version = Text("v" + ExamBoardClient.ClientVersion, 11);
         Grid.SetColumn(version, 1); header.Children.Add(version);
 
         var heroCard = BuildHeroCard();
@@ -402,6 +402,11 @@ public sealed class ExamReminderSettingsPage : SettingsPageBase
         });
         var tabs = new TabControl
         {
+            MinHeight = 0,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            VerticalContentAlignment = VerticalAlignment.Stretch,
             ItemsSource = new[]
             {
                 new TabItem { Header = "概览", Content = Scroll(overview) },
@@ -413,9 +418,10 @@ public sealed class ExamReminderSettingsPage : SettingsPageBase
         tabs.SelectionChanged += (_, _) => { if (tabs.SelectedItem == _announcementTab) RenderAnnouncements(true); };
         Content = new Grid
         {
-            Margin = new Thickness(24, 12, 24, 20),
-            MaxWidth = 1120,
+            Margin = new Thickness(16, 8, 16, 12),
+            MinHeight = 0,
             HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
             RowDefinitions = new("Auto,Auto,Auto,*"),
             Children = { header }
         };
@@ -1458,9 +1464,19 @@ public sealed class ExamReminderSettingsPage : SettingsPageBase
 
     private static ScrollViewer Scroll(Control content) => new()
     {
+        MinHeight = 0,
+        HorizontalAlignment = HorizontalAlignment.Stretch,
+        VerticalAlignment = VerticalAlignment.Stretch,
+        HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        VerticalContentAlignment = VerticalAlignment.Top,
         HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-        Content = new Border { Margin = new Thickness(0, 16, 0, 24), Child = content }
+        Content = new Border
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Margin = new Thickness(0, 10, 4, 18),
+            Child = content
+        }
     };
 
     private static Button PrimaryButton(string text, Action action) =>

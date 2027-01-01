@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Threading;
 using ClassIsland.Core.Abstractions.Controls;
@@ -94,7 +95,22 @@ public sealed class ExamReminderProviderSettingsControl : NotificationProviderCo
             Opacity = 0.64,
             TextWrapping = Avalonia.Media.TextWrapping.Wrap
         });
-        Content = panel;
+        Content = new ScrollViewer
+        {
+            MinHeight = 0,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            VerticalContentAlignment = VerticalAlignment.Top,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = new Border
+            {
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                Margin = new Thickness(0, 4, 4, 18),
+                Child = panel
+            }
+        };
         AttachedToVisualTree += (_, _) =>
         {
             _store.Changed -= OnStoreChanged;
