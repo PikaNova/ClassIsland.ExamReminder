@@ -235,6 +235,12 @@ public sealed class ExamReminderSettingsPage : SettingsPageBase
             Spacing = 12, Children =
             {
                 Switch("enableSpeech", "考试语音", "使用 ClassIsland 当前语音引擎；仍遵守宿主的语音开关。", s => s.EnableSpeech, (s,v) => s.EnableSpeech = v),
+                Switch("enableBeforeStartSpeech", "考前提醒语音", "关闭只停止本类语音，文字提醒保留；仍受考试语音总开关控制。", s => s.EnableBeforeStartSpeech, (s,v) => s.EnableBeforeStartSpeech = v),
+                Switch("enableStartSpeech", "开考提醒语音", "关闭只停止本类语音，文字提醒保留；仍受考试语音总开关控制。", s => s.EnableStartSpeech, (s,v) => s.EnableStartSpeech = v),
+                Switch("enableBeforeEndSpeech", "结束前提醒语音", "关闭只停止本类语音，文字提醒保留；仍受考试语音总开关控制。", s => s.EnableBeforeEndSpeech, (s,v) => s.EnableBeforeEndSpeech = v),
+                Switch("enableExamEndSpeech", "考试结束语音", "关闭只停止本类语音，文字提醒保留；仍受考试语音总开关控制。", s => s.EnableExamEndSpeech, (s,v) => s.EnableExamEndSpeech = v),
+                Switch("enableExamChangeSpeech", "安排变更语音", "关闭只停止本类语音，文字提醒保留；仍受考试语音总开关控制。", s => s.EnableExamChangeSpeech, (s,v) => s.EnableExamChangeSpeech = v),
+                Switch("enableDayBeforeSpeech", "次日预告语音", "关闭只停止本类语音，文字提醒保留；仍受考试语音总开关控制。", s => s.EnableDayBeforeSpeech, (s,v) => s.EnableDayBeforeSpeech = v),
                 Buttons(_speechChip, _speechStatus),
                 Buttons(SecondaryButton("测试语音引擎", TestSpeechEngine)),
                 Text("测试会直接调用 ClassIsland 当前语音引擎，不依赖考试数据。", 12)
@@ -989,13 +995,7 @@ public sealed class ExamReminderSettingsPage : SettingsPageBase
         return text;
     }
 
-    private static string SpeechProviderName(ISpeechService speech) => speech.GetType().Name switch
-    {
-        "SystemSpeechService" => "系统 TTS",
-        "EdgeTtsService" => "Edge TTS",
-        "GptSoVitsService" => "GPT-SoVITS",
-        _ => speech.GetType().Name
-    };
+    private static string SpeechProviderName(ISpeechService speech) => SpeechDiagnostics.ProviderName(speech);
 
     private string SpeechStatusText(bool pluginSpeechEnabled)
     {
@@ -1177,11 +1177,18 @@ public sealed class ExamReminderSettingsPage : SettingsPageBase
     {
         _sources.Children.Clear();
         var sources = _suppression.Sources();
-        foreach (var source in sources)
+        var listed = sources.Concat(_store.Settings.SuppressedProviders
+            .Where(id => !sources.Any(source => source.Id.Equals(id, StringComparison.OrdinalIgnoreCase)))
+            .Select(id => new ReminderSource(id, "未发现的来源（保留原配置）")));
+        foreach (var source in listed)
         {
             var check = new CheckBox
             {
-                Content = new TextBlock { Text = source.Name, TextWrapping = TextWrapping.Wrap },
+                Content = new StackPanel
+                {
+                    Spacing = 3,
+                    Children = { Text(source.Name, 13), Text(source.Id, 11) }
+                },
                 IsChecked = _store.Settings.SuppressedProviders.Contains(source.Id, StringComparer.OrdinalIgnoreCase),
                 IsEnabled = _suppression.Supported && !_store.IsManagedLocked("suppressedProviders")
             };
@@ -1192,9 +1199,20 @@ public sealed class ExamReminderSettingsPage : SettingsPageBase
                     : s.SuppressedProviders.Where(x => !x.Equals(source.Id, StringComparison.OrdinalIgnoreCase)).ToList()));
                 UpdateSourceSummary(sources);
             };
-            _sources.Children.Add(check);
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 12 };
+            row.Children.Add(check);
+            var copy = SecondaryButton("复制 ID", async () =>
+            {
+                var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+                if (clipboard is null) { SetFeedback("当前窗口不支持剪贴板", true); return; }
+                try { await clipboard.SetTextAsync(source.Id); SetFeedback("提醒来源 ID 已复制"); }
+                catch (Exception ex) { SetFeedback("复制失败：" + ex.Message, true); }
+            });
+            Grid.SetColumn(copy, 1);
+            row.Children.Add(copy);
+            _sources.Children.Add(row);
         }
-        if (sources.Count == 0) _sources.Children.Add(Text("未发现可选的提醒来源。", 13));
+        if (!listed.Any()) _sources.Children.Add(Text("未发现可选的提醒来源，请稍后刷新。", 13));
         UpdateSourceSummary(sources);
     }
 

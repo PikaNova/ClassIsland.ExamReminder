@@ -246,7 +246,7 @@ internal static class Program
         try { unwritableStore.ApplyManaged(1, remote, ["syncSeconds"]); } catch (IOException) { }
         Check(unwritableStore.Settings.ManagedSettingsRevision == 0 && unwritableStore.Settings.SyncSeconds == 60, "disk-write failure preserves last valid settings and revision");
         ManagedSettingsSchema.Validate(ManagedSettingsSchema.Snapshot(store.Settings));
-        Check(ManagedSettingsSchema.Ids.Count() == 42, "all registered user settings are available to school management");
+        Check(ManagedSettingsSchema.Ids.Count() == 48, "all registered user settings are available to school management");
         store.MarkCompletedAction("exam|start");
         var reopened = new PluginSettingsStore(folder);
         Check(reopened.Settings.BaseUrl == "http://exam-server" && reopened.HasCompletedAction("exam|start"), "atomic config and action dedup survive restart");

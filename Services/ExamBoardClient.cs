@@ -1,4 +1,5 @@
 using System.Net;
+using Avalonia.Threading;
 using System.Net.Http.Json;
 using System.Text.Json;
 using ClassIsland.ExamReminder.Models;
@@ -7,7 +8,7 @@ namespace ClassIsland.ExamReminder.Services;
 
 public sealed class ExamBoardClient : IDisposable
 {
-    public const string ClientVersion = "0.3.8.0";
+    public const string ClientVersion = "0.3.9.0";
     private static string HostVersion => System.Reflection.Assembly.GetEntryAssembly()?.GetName().Version?.ToString() ?? string.Empty;
     private readonly HttpClient _http;
     private readonly HttpClient _onlineHttp;
@@ -61,9 +62,16 @@ public sealed class ExamBoardClient : IDisposable
     public async Task<ClientResult<ExamBoardBootstrapResponse>> GetBootstrapAsync(PluginSettings settings, string? knownVersion = null, CancellationToken cancellationToken = default)
     {
         if (settings.ServiceMode != "online")
+        {
+            var runtime = await Dispatcher.UIThread.InvokeAsync(() => new
+            {
+                notificationSources = ReminderSuppressionService.RegisteredSources(),
+                speechStatus = SpeechDiagnostics.Capture(settings.EnableSpeech)
+            });
             return await PostAsync<ExamBoardBootstrapResponse>(settings.BaseUrl,
-                new { action = "plugin-bootstrap", pluginInstanceId = settings.PluginInstanceId, clientSecret = settings.ClientSecret, apiVersion = 2, clientVersion = ClientVersion, hostVersion = HostVersion, identitySchemaVersion = settings.IdentitySchemaVersion, machineFingerprintHash = settings.MachineFingerprintHash, knownVersion, includeCompletedToday = true, managementProtocolVersion = 1, settingsRevision = settings.ManagedSettingsRevision, actualSettings = ManagedSettingsSchema.Snapshot(settings) },
+                new { action = "plugin-bootstrap", pluginInstanceId = settings.PluginInstanceId, clientSecret = settings.ClientSecret, apiVersion = 2, clientVersion = ClientVersion, hostVersion = HostVersion, identitySchemaVersion = settings.IdentitySchemaVersion, machineFingerprintHash = settings.MachineFingerprintHash, knownVersion, includeCompletedToday = true, managementProtocolVersion = 1, settingsRevision = settings.ManagedSettingsRevision, actualSettings = ManagedSettingsSchema.Snapshot(settings), notificationSources = runtime.notificationSources, speechStatus = runtime.speechStatus },
                 cancellationToken);
+        }
 
         var result = await PostAsync<OnlineExamBootstrapResponse>(settings.BaseUrl,
             new { action = "plugin-bootstrap", pluginInstanceId = settings.PluginInstanceId, clientSecret = settings.ClientSecret, clientVersion = ClientVersion, hostVersion = HostVersion, identitySchemaVersion = settings.IdentitySchemaVersion, machineFingerprintHash = settings.MachineFingerprintHash, knownVersion },

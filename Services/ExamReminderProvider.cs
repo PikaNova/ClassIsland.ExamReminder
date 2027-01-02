@@ -30,7 +30,7 @@ public sealed class ExamReminderProvider(PluginSettingsStore store) : Notificati
         {
             var mask = NotificationContent.CreateTwoIconsMask(text);
             mask.SpeechContent = text;
-            mask.IsSpeechEnabled = settings.EnableSpeech;
+            mask.IsSpeechEnabled = (settings.EnableSpeech && settings.EnableExamChangeSpeech);
             mask.Duration = TimeSpan.FromSeconds(settings.ReminderDurationSeconds);
             var overlayText = $"考试安排变更 · {settings.BoundClassTag}";
             if (!string.IsNullOrWhiteSpace(dataWarning)) overlayText += "\n" + dataWarning;
@@ -44,7 +44,7 @@ public sealed class ExamReminderProvider(PluginSettingsStore store) : Notificati
                 {
                     IsSettingsEnabled = true,
                     IsNotificationEnabled = true,
-                    IsSpeechEnabled = settings.EnableSpeech
+                    IsSpeechEnabled = (settings.EnableSpeech && settings.EnableExamChangeSpeech)
                 }
             });
         });
@@ -59,7 +59,7 @@ public sealed class ExamReminderProvider(PluginSettingsStore store) : Notificati
         {
             var mask = NotificationContent.CreateTwoIconsMask(text);
             mask.SpeechContent = text;
-            mask.IsSpeechEnabled = settings.EnableSpeech;
+            mask.IsSpeechEnabled = (settings.EnableSpeech && settings.EnableDayBeforeSpeech);
             mask.Duration = TimeSpan.FromSeconds(settings.ReminderDurationSeconds);
             var overlayText = $"次日考试预告 · {settings.BoundClassTag}";
             if (!string.IsNullOrWhiteSpace(dataWarning)) overlayText += "\n" + dataWarning;
@@ -73,7 +73,7 @@ public sealed class ExamReminderProvider(PluginSettingsStore store) : Notificati
                 {
                     IsSettingsEnabled = true,
                     IsNotificationEnabled = true,
-                    IsSpeechEnabled = settings.EnableSpeech
+                    IsSpeechEnabled = (settings.EnableSpeech && settings.EnableDayBeforeSpeech)
                 }
             });
         });
@@ -90,6 +90,12 @@ public sealed class ExamReminderProvider(PluginSettingsStore store) : Notificati
             ExamReminderKind.Ended => settings.ExamEndTemplate,
             _ => minutes == 0 ? settings.StartTemplate : settings.ReminderTemplate
         };
+        var speechEnabled = settings.EnableSpeech && (kind switch
+        {
+            ExamReminderKind.BeforeEnd => settings.EnableBeforeEndSpeech,
+            ExamReminderKind.Ended => settings.EnableExamEndSpeech,
+            _ => minutes == 0 ? settings.EnableStartSpeech : settings.EnableBeforeStartSpeech
+        });
         var text = ExamSchedule.Format(template, exam, minutes, settings);
         var time = TimeZoneInfo.ConvertTime(kind == ExamReminderKind.BeforeStart ? exam.StartAt : exam.EndAt,
             ExamSchedule.TimeZone(settings));
@@ -104,7 +110,7 @@ public sealed class ExamReminderProvider(PluginSettingsStore store) : Notificati
         {
             var mask = NotificationContent.CreateTwoIconsMask(text);
             mask.SpeechContent = text;
-            mask.IsSpeechEnabled = settings.EnableSpeech;
+            mask.IsSpeechEnabled = speechEnabled;
             mask.Duration = TimeSpan.FromSeconds(settings.ReminderDurationSeconds);
             var overlay = NotificationContent.CreateSimpleTextContent(overlayText);
             overlay.IsSpeechEnabled = false;
@@ -116,7 +122,7 @@ public sealed class ExamReminderProvider(PluginSettingsStore store) : Notificati
                 {
                     IsSettingsEnabled = true,
                     IsNotificationEnabled = true,
-                    IsSpeechEnabled = settings.EnableSpeech
+                    IsSpeechEnabled = speechEnabled
                 }
             });
         });

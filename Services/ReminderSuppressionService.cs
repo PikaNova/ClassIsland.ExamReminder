@@ -2,6 +2,7 @@ using System.Collections;
 using System.Reflection;
 using ClassIsland.Core.Abstractions.Services;
 using ClassIsland.Core.Models.Notification;
+using ClassIsland.Core.Services.Registry;
 using ClassIsland.ExamReminder.Models;
 using HarmonyLib;
 using Avalonia.Threading;
@@ -50,25 +51,15 @@ public sealed class ReminderSuppressionService : IDisposable
         }
     }
 
-    public IReadOnlyList<ReminderSource> Sources()
-    {
-        var sources = new List<ReminderSource>
-        {
-            new(PluginSettings.CourseProviderId, "上下课提醒（含准备上课、课间休息）"),
-            new(PluginSettings.AfterSchoolProviderId, "放学提醒")
-        };
-        if (_host.GetType().GetProperty("NotificationProviders")?.GetValue(_host) is IEnumerable providers)
-        {
-            foreach (var provider in providers)
-            {
-                var id = provider.GetType().GetProperty("ProviderGuid")?.GetValue(provider)?.ToString();
-                var name = provider.GetType().GetProperty("Name")?.GetValue(provider)?.ToString();
-                if (id is null || id.Equals(ExamReminderProvider.ProviderId, StringComparison.OrdinalIgnoreCase) || sources.Any(x => x.Id.Equals(id, StringComparison.OrdinalIgnoreCase))) continue;
-                sources.Add(new(id, name ?? id));
-            }
-        }
-        return sources;
-    }
+    // Use the public ClassIsland 2.1 registry, not runtime host implementation properties.
+    public static IReadOnlyList<ReminderSource> RegisteredSources() =>
+        NotificationProviderRegistryService.RegisteredProviders
+            .Where(provider => provider.Guid != Guid.Parse(ExamReminderProvider.ProviderId))
+            .Select(provider => new ReminderSource(provider.Guid.ToString(), provider.Name))
+            .DistinctBy(source => source.Id, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+    public IReadOnlyList<ReminderSource> Sources() => RegisteredSources();
 
     public void SetActive(bool active)
     {

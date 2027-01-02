@@ -57,6 +57,13 @@ public sealed class PluginSettings
     public bool UseOfflineCache { get; set; } = true;
     public int CacheMaxHours { get; set; } = 24;
     public bool EnableSpeech { get; set; } = true;
+    public bool EnableBeforeStartSpeech { get; set; } = true;
+    public bool EnableStartSpeech { get; set; } = true;
+    public bool EnableBeforeEndSpeech { get; set; } = true;
+    public bool EnableExamEndSpeech { get; set; } = true;
+    public bool EnableExamChangeSpeech { get; set; } = true;
+    public bool EnableDayBeforeSpeech { get; set; } = true;
+
     public List<int>? ReminderMinutes { get; set; }
     public string ReminderTemplate { get; set; } = "距离{考试}开始还有{分钟}分钟，请做好准备。";
     public string StartTemplate { get; set; } = "{考试}现在开始。";

@@ -72,6 +72,48 @@
     "default": true
   },
   {
+    "id": "enableBeforeStartSpeech",
+    "label": "考前提醒语音",
+    "group": "分类语音",
+    "type": "boolean",
+    "default": true
+  },
+  {
+    "id": "enableStartSpeech",
+    "label": "开考提醒语音",
+    "group": "分类语音",
+    "type": "boolean",
+    "default": true
+  },
+  {
+    "id": "enableBeforeEndSpeech",
+    "label": "结束前提醒语音",
+    "group": "分类语音",
+    "type": "boolean",
+    "default": true
+  },
+  {
+    "id": "enableExamEndSpeech",
+    "label": "考试结束语音",
+    "group": "分类语音",
+    "type": "boolean",
+    "default": true
+  },
+  {
+    "id": "enableExamChangeSpeech",
+    "label": "安排变更语音",
+    "group": "分类语音",
+    "type": "boolean",
+    "default": true
+  },
+  {
+    "id": "enableDayBeforeSpeech",
+    "label": "次日预告语音",
+    "group": "分类语音",
+    "type": "boolean",
+    "default": true
+  },
+  {
     "id": "enableFifteenMinuteReminder",
     "label": "提前15分钟提醒（旧版兼容）",
     "group": "旧版兼容",
@@ -316,7 +358,7 @@
   },
   {
     "id": "suppressedProviders",
-    "label": "屏蔽的 ClassIsland 提醒提供方 ID",
+    "label": "考试期间屏蔽的提醒来源",
     "group": "时区与来源",
     "type": "string-list",
     "default": [
