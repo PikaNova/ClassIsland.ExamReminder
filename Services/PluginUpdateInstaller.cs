@@ -20,38 +20,50 @@ public sealed class PluginUpdateInstaller(PluginSettingsStore store, ExamBoardCl
 
     public async Task InstallAndRestartAsync(PluginSettings owner, PluginUpdateState update, CancellationToken cancellationToken)
     {
-        var unavailable = UnavailableReason(update);
-        if (unavailable.Length > 0) throw new InvalidOperationException(unavailable);
-        var bytes = await File.ReadAllBytesAsync(store.StagedUpdatePath, cancellationToken);
-        await Task.Run(() => ValidatePackage(bytes, update), cancellationToken);
-        // Do this after the user has confirmed and the package has been rechecked, not at dialog opening.
-        await client.ValidateUpdatePackageAsync(owner, update, cancellationToken);
-        var queue = Path.Combine(CommonDirectories.AppCacheFolderPath, "PluginPackages");
-        var destination = Path.Combine(queue, "classisland.exam-reminder.cipx");
-        store.SubmitSchoolUpdate(owner, update, () =>
-        {
-            Directory.CreateDirectory(queue);
-            foreach (var queued in Directory.EnumerateFiles(queue, "*.cipx"))
-            {
-                using var archive = ZipFile.OpenRead(queued);
-                var manifest = archive.GetEntry("manifest.yml");
-                if (manifest is null) continue;
-                using var reader = new StreamReader(manifest.Open());
-                var yaml = new YamlStream();
-                yaml.Load(reader);
-                if (yaml.Documents.FirstOrDefault()?.RootNode is YamlMappingNode root &&
-                    root.Children.TryGetValue(new YamlScalarNode("id"), out var id) && id is YamlScalarNode { Value: "classisland.exam-reminder" })
-                    throw new IOException("ClassIsland 已有本插件的待安装包，请先处理该包并重启，再检查学校更新。");
-            }
-            var temporary = destination + ".novora.tmp";
-            File.WriteAllBytes(temporary, bytes);
-            File.Move(temporary, destination); // Do not overwrite a package queued by the host or the user.
-        });
+        await QueueForNextStartAsync(owner, update, cancellationToken);
+        Restart();
+    }
+
+    public static void Restart()
+    {
         try { AppBase.Current.Restart(); }
         catch (Exception ex)
         {
             throw new InvalidOperationException("安装包已提交宿主，但重启未完成。请手动重启 ClassIsland 后核对版本。" + ex.Message, ex);
         }
+    }
+
+    public async Task QueueForNextStartAsync(PluginSettings owner, PluginUpdateState update, CancellationToken cancellationToken)
+    {
+        var unavailable = UnavailableReason(update);
+        if (unavailable.Length > 0) throw new InvalidOperationException(unavailable);
+        var bytes = await File.ReadAllBytesAsync(store.StagedUpdatePath, cancellationToken);
+        await Task.Run(() => ValidatePackage(bytes, update), cancellationToken);
+        // Recheck the task immediately before handing the package to the host.
+        await client.ValidateUpdatePackageAsync(owner, update, cancellationToken);
+        var queue = Path.Combine(CommonDirectories.AppCacheFolderPath, "PluginPackages");
+        store.SubmitSchoolUpdate(owner, update, () => WritePackageToQueue(queue, bytes));
+    }
+
+    private static void WritePackageToQueue(string queue, byte[] bytes)
+    {
+        Directory.CreateDirectory(queue);
+        foreach (var queued in Directory.EnumerateFiles(queue, "*.cipx"))
+        {
+            using var archive = ZipFile.OpenRead(queued);
+            var manifest = archive.GetEntry("manifest.yml");
+            if (manifest is null) continue;
+            using var reader = new StreamReader(manifest.Open());
+            var yaml = new YamlStream();
+            yaml.Load(reader);
+            if (yaml.Documents.FirstOrDefault()?.RootNode is YamlMappingNode root &&
+                root.Children.TryGetValue(new YamlScalarNode("id"), out var id) && id is YamlScalarNode { Value: "classisland.exam-reminder" })
+                throw new IOException("ClassIsland 已有本插件的待安装包，请先处理该包并重启，再检查学校更新。");
+        }
+        var destination = Path.Combine(queue, "classisland.exam-reminder.cipx");
+        var temporary = destination + ".novora.tmp";
+        File.WriteAllBytes(temporary, bytes);
+        File.Move(temporary, destination); // Never overwrite a package queued by the host or the user.
     }
 
     private static void ValidatePackage(byte[] bytes, PluginUpdateState update)

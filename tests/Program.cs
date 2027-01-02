@@ -39,6 +39,17 @@ internal static class Program
                 Console.WriteLine("PASS: online protocol checks");
                 return 0;
             }
+            if (args.Length == 1 && args[0] == "--updates-only")
+            {
+                Task.Run(() => UpdateChecks.Run(Check)).GetAwaiter().GetResult();
+                Console.WriteLine($"PASS: {_checks} update checks; no installed ClassIsland was changed.");
+                return 0;
+            }
+            if (args.Length == 1 && args[0] == "--updates-ui")
+            {
+                UpdateChecks.Render(Check);
+                return 0;
+            }
             BasicChecks();
             OnlineProtocolChecks().GetAwaiter().GetResult();
             if (args.Length == 1 && args[0] == "--standalone")

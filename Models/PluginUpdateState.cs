@@ -6,6 +6,8 @@ public sealed record PluginUpdateState
     public string CommandId { get; init; } = "";
     public string TargetVersion { get; init; } = "";
     public string Status { get; init; } = "pending";
+    public string UpdateMode { get; init; } = "manual";
+    public bool AutoSubmitAttempted { get; init; }
     public bool PackageReady { get; init; }
     public string CacheId { get; init; } = "";
     public PluginUpdatePackage? Package { get; init; }

@@ -16,6 +16,7 @@ public sealed class ExamSyncService : BackgroundService
     private readonly ExternalUriLauncher _launcher;
     private readonly ReminderSuppressionService _suppression;
     private readonly DeviceIdentityService _identityService;
+    private readonly PluginUpdateInstaller _updateInstaller;
     private volatile ExamBoardBootstrapResponse? _snapshot;
     private DateTimeOffset _validatedAt = DateTimeOffset.MinValue;
     private DateTimeOffset _lastFullSync = DateTimeOffset.MinValue;
@@ -79,6 +80,7 @@ public sealed class ExamSyncService : BackgroundService
     public ExamSyncService(PluginSettingsStore store, ExamBoardClient client, ExamReminderProvider provider, ExternalUriLauncher launcher, ReminderSuppressionService suppression, DeviceIdentityService identityService)
     {
         _store = store; _client = client; _provider = provider; _launcher = launcher; _suppression = suppression; _identityService = identityService;
+        _updateInstaller = new PluginUpdateInstaller(store, client);
         try
         {
             var cache = store.Read<ExamCache>("Exams.cache.json");
@@ -406,7 +408,18 @@ public sealed class ExamSyncService : BackgroundService
         if (command is null && localUpdate is { Status: "interrupted", DownloadCommand: not null } &&
             localUpdate.TargetVersion == management.DesiredVersion && management.UpdateStatus is not ("failed" or "cancelled" or "expired"))
             command = localUpdate.DownloadCommand;
-        if (command is null) return;
+        if (command is null)
+        {
+            // A lost receipt must not cause a ready package to be queued a second time.
+            if (localUpdate is { Status: "queued" or "failed" } && localUpdate.CommandId.Length > 0 &&
+                localUpdate.TargetVersion == management.DesiredVersion && management.UpdateStatus is not ("failed" or "cancelled" or "expired") &&
+                management.UpdateStatus != localUpdate.Status)
+            {
+                var receipt = await _client.ReportManagementEventAsync(settings, localUpdate.CommandId, localUpdate.Status, localUpdate.Error, cancellationToken);
+                if (!receipt.IsSuccess) RuntimeError = $"更新状态回执待重试：{receipt.Error}";
+            }
+            return;
+        }
         if (command.Action == "plugin.install-update" && localUpdate?.CommandId == command.Id && localUpdate.ResumeAfter > DateTimeOffset.UtcNow) return;
         if (command.Action == "plugin.apply-settings")
         {
@@ -436,7 +449,7 @@ public sealed class ExamSyncService : BackgroundService
         if (update.TargetVersion == ExamBoardClient.ClientVersion)
             update = update with { Status = "installed", PackageReady = false, Error = "" };
         else if (update.Status == "queued")
-            update = update with { Status = "manual_required", Error = "上次提交安装后仍在运行旧版本，请检查宿主安装结果，或使用手动导入。" };
+            update = update with { Status = "failed", AutoSubmitAttempted = true, Error = "上次提交安装后仍在运行旧版本，已停止自动提交。请检查宿主安装结果，让管理员重试或手动导入。" };
         else if (update.Status == "downloading")
             update = update with { Status = "interrupted", PackageReady = false, Error = "上次下载已中断，已完成的分块已保留，联网后将继续下载。" };
         if (update == previous) return;
@@ -447,6 +460,9 @@ public sealed class ExamSyncService : BackgroundService
     private void ReconcileUpdateState(PluginSettings settings, PluginManagementResponse management)
     {
         var previous = _store.Settings.SchoolUpdate;
+        // The host owns an already queued package; remote cancellation cannot reliably retract it.
+        if (previous?.Status == "queued" && previous.TargetVersion != ExamBoardClient.ClientVersion &&
+            (management.DesiredVersion.Length == 0 || management.UpdateStatus is "cancelled" or "expired")) return;
         if (management.DesiredVersion.Length == 0)
         {
             if (previous is not null && previous.Status is not ("installed" or "cancelled"))
@@ -459,9 +475,7 @@ public sealed class ExamSyncService : BackgroundService
             update = update with { Status = "installed", PackageReady = false, Error = "" };
         else if (management.UpdateStatus is "cancelled" or "expired" or "failed")
             update = update with { Status = management.UpdateStatus, PackageReady = false, Error = management.UpdateError };
-        else if (management.UpdateStatus == "manual_required" && update.Status == "manual_required")
-            update = update with { Error = "" };
-        else if (management.UpdateStatus is ("pending" or "claimed" or "running") && update.Status is ("failed" or "expired" or "cancelled"))
+        else if (!update.AutoSubmitAttempted && management.UpdateStatus is ("pending" or "claimed" or "running") && update.Status is ("failed" or "expired" or "cancelled"))
             update = update with { Status = "pending", Error = "" };
         if (update != previous) _store.SaveSchoolUpdate(settings, update);
     }
@@ -471,12 +485,20 @@ public sealed class ExamSyncService : BackgroundService
         var targetVersion = command.Payload.TryGetValue("targetVersion", out var target)
             ? target.GetString() ?? management.DesiredVersion : management.DesiredVersion;
         var previous = _store.Settings.SchoolUpdate;
-        var update = new PluginUpdateState { CommandId = command.Id, TargetVersion = targetVersion };
+        var mode = command.Payload.TryGetValue("updateMode", out var choice) && choice.ValueKind == System.Text.Json.JsonValueKind.String &&
+            choice.GetString() == "on_restart" ? "on_restart" : "manual";
+        var update = previous?.CommandId == command.Id ? previous : new PluginUpdateState { CommandId = command.Id, TargetVersion = targetVersion, UpdateMode = mode };
         if (targetVersion == ExamBoardClient.ClientVersion)
         {
             if (!_store.SaveSchoolUpdate(settings, update with { Status = "installed" })) return;
             var installed = await _client.ReportManagementEventAsync(settings, command.Id, "succeeded", null, cancellationToken);
             if (!installed.IsSuccess) RuntimeError = $"版本已匹配，回执待重试：{installed.Error}";
+            return;
+        }
+        if (update.Status == "queued" || (update.Status == "failed" && update.AutoSubmitAttempted))
+        {
+            var queuedReceipt = await _client.ReportManagementEventAsync(settings, command.Id, update.Status, update.Error, cancellationToken);
+            if (!queuedReceipt.IsSuccess) RuntimeError = $"更新状态回执待重试：{queuedReceipt.Error}";
             return;
         }
         try
@@ -534,14 +556,34 @@ public sealed class ExamSyncService : BackgroundService
             return;
         }
         finally { Volatile.Write(ref _updateDownloadProgress, -1); }
-        var message = update.PackageReady
-            ? $"学校更新包 {targetVersion} 已下载并校验：{_store.StagedUpdatePath}。等待本机用户确认安装并重启。"
+        if (update is { UpdateMode: "on_restart", PackageReady: true, AutoSubmitAttempted: false })
+        {
+            // Persist before submitting: after an interrupted/failed install this task needs explicit intervention.
+            update = update with { AutoSubmitAttempted = true };
+            if (!_store.SaveSchoolUpdate(settings, update)) return;
+            try
+            {
+                await _updateInstaller.QueueForNextStartAsync(settings, update, cancellationToken);
+                var queued = _store.Snapshot().SchoolUpdate;
+                if (queued?.CommandId != update.CommandId || !_store.IsCurrentSchoolOwner(settings)) return;
+                update = queued;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+            catch (OperationCanceledException) when (!_store.IsCurrentSchoolOwner(settings)) { return; }
+            catch (Exception ex)
+            {
+                update = update with { Error = $"自动提交未完成，已保留安装包。请检查后手动安装：{ex.Message}" };
+                if (!_store.SaveSchoolUpdate(settings, update)) return;
+            }
+        }
+        var message = update.Status == "queued" ? "更新已就绪，下次启动 ClassIsland 生效；当前仍在运行旧版本。" : update.PackageReady
+            ? $"学校更新包 {targetVersion} 已下载并校验：{_store.StagedUpdatePath}。等待本机用户确认安装并重启。{update.Error}"
             : $"学校已下发插件更新任务：{targetVersion}。请向管理员获取安装包，在 ClassIsland 插件管理页完成安装。";
-        var receipt = await _client.ReportManagementEventAsync(settings, command.Id, "manual_required", message, cancellationToken);
+        var receipt = await _client.ReportManagementEventAsync(settings, command.Id, update.Status == "queued" ? "queued" : "manual_required", update.Status == "queued" ? null : message, cancellationToken);
         var receiptError = receipt.IsSuccess ? "" : $"更新任务回执待重试：{receipt.Error}";
         var latest = _store.Settings.SchoolUpdate;
-        if (latest?.CommandId == command.Id && latest.Error != receiptError)
-            _store.SaveSchoolUpdate(settings, latest with { Error = receiptError });
+        if (latest?.CommandId == command.Id && receiptError.Length > 0)
+            _store.SaveSchoolUpdate(settings, latest with { Error = string.Join("；", new[] { update.Error, receiptError }.Where(x => x.Length > 0)) });
         if (!receipt.IsSuccess) RuntimeError = receiptError;
     }
 

@@ -132,7 +132,7 @@ public sealed class PluginSettingsStore
         {
             if (!IsCurrentSchoolOwner(owner) || Settings.SchoolUpdate is not {} current ||
                 current.CommandId != expected.CommandId || current.TargetVersion != expected.TargetVersion || current.CacheId != expected.CacheId ||
-                current.Package != expected.Package || !current.PackageReady || current.Status != "manual_required" || !expected.PackageReady || expected.Status != "manual_required")
+                current.Package != expected.Package || current.UpdateMode != expected.UpdateMode || !current.PackageReady || current.Status != "manual_required" || !expected.PackageReady || expected.Status != "manual_required")
                 throw new InvalidOperationException("连接或更新任务已变化，请重新检查更新任务。");
             submit();
             var candidate = Snapshot();

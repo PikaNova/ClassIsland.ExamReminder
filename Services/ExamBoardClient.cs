@@ -8,7 +8,7 @@ namespace ClassIsland.ExamReminder.Services;
 
 public sealed class ExamBoardClient : IDisposable
 {
-    public const string ClientVersion = "0.3.9.0";
+    public const string ClientVersion = "0.3.10.1";
     private static string HostVersion => System.Reflection.Assembly.GetEntryAssembly()?.GetName().Version?.ToString() ?? string.Empty;
     private readonly HttpClient _http;
     private readonly HttpClient _onlineHttp;
